@@ -1,0 +1,40 @@
+= antidote-pin(1)
+:doctype: manpage
+:manmanual: Antidote Manual
+:mansource: antidote
+
+== Name
+antidote-pin - pin bundles to a commit
+
+== Synopsis
+*antidote pin* [-h|--help] [-i|--in-place] [-f|--force] [-r|--remove] [--as-of <date>] [--file <path>] [<bundle>...]
+
+== Description
+*antidote-pin* adds a `pin:` annotation with a full commit SHA to each bundle line and prints the lines back out. It doesn't check anything out; run *antidote bundle* afterward to apply the pins.
+
+Bundles come from the arguments, else stdin, else *--file*, else your plugins file, so a bare `antidote pin` pins everything. Output goes to stdout, so `antidote pin | diff -u ~/.zsh_plugins.txt -` shows the change first. Use *-i* to rewrite the file in place; never redirect onto the file being read.
+
+* A bundle with no pin is pinned at the commit its clone has checked out now. Missing bundles are cloned first.
+* A bundle that already has a pin keeps it, unless *--force*.
+* A `tag:` line gets a pin of the commit it has checked out, and loses the `tag:`.
+* `pin:` only holds commit SHAs. A tag name there is an error; use `tag:` instead.
+
+Pinned bundles are skipped by *antidote update*, so *antidote-pin* also fetches the full history of each bundle it pins, unless the `shallow` zstyle holds it shallow.
+
+== Options
+*-h, --help*:: Show the help documentation.
+*-i, --in-place*:: Rewrite the source file instead of writing to stdout, keeping a timestamped `.bak` beside it.
+*-f, --force*:: Move pins that are already set.
+*-r, --remove*:: Remove `pin:` annotations instead of setting them.
+*--as-of <date>*:: Pin to the newest commit at or before `<date>`, in any format git understands (eg: `2026-07-01`, `"3 weeks ago"`).
+*--file <path>*:: Read bundle lines from `<path>` instead of the plugins file.
+*<bundle>...*:: Bundle lines to pin. Their other annotations are kept.
+
+== Examples
+
+----
+antidote pin                       # pin every bundle in your plugins file at its current commit
+antidote pin -i                    # same, rewriting the plugins file
+antidote pin -i --as-of 2026-07-01 # roll every bundle back to a known-good day
+antidote pin --remove -i           # remove all pins
+----

@@ -111,3 +111,12 @@ EOF
 )
   expect "$expected"
 }
+
+@test "install --tag records the tag annotation" {
+  fixture_session <<'EOS'
+antidote install --tag '^1' vertest/tagged &>/dev/null; echo "exit: $?"
+tail -n 1 $ZDOTDIR/.zsh_plugins.txt
+EOS
+  assert_line --index 0 "exit: 0"
+  assert_line --index 1 "vertest/tagged tag:^1"
+}

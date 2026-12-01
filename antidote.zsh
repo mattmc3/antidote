@@ -125,7 +125,9 @@ gitq() { command "$_ANTIDOTE_GIT_CMD" "$@" 2>/dev/null; }
 gitsay() { gits "$@" || return $?; [[ -z "$REPLY" ]] || say "$REPLY" }
 
 # Having all the git usage in one place helps me easily see at a glance what all we run.
+git_asof_sha()          { gitq -C "$1" rev-list -1 --before="$2" "$3" }
 git_checkout_detach()   { gits -C "$1" checkout --quiet --detach "$2"; }
+git_commit_sha()        { gitq -C "$1" rev-parse --verify --quiet "${2}^{commit}" }
 git_clone()             { local d=$1; shift; gits clone --depth 1 --no-local --quiet --recurse-submodules --shallow-submodules "$@" "$d"; }
 git_config_get()        { gitsay -C "$1" config --get "$2" 2>/dev/null; }
 git_config_set()        { gits -C "$1" config "$2" "$3"; }
@@ -811,10 +813,10 @@ usage() {
 # Terminals shipping their own terminfo entry can be missing from the
 # system database, but those set COLORTERM.
 supports_color() {
-  local force=${FORCE_COLOR:-$CLICOLOR_FORCE}
+  local fd=${1:-1} force=${FORCE_COLOR:-$CLICOLOR_FORCE}
   [[ -n "$NO_COLOR" ]] && return 1
   [[ -n "$force" ]] && { is_true "$force"; return }
-  is_true "${CLICOLOR-1}" && [[ "$_ANTIDOTE_IS_TTY" == true ]] || return 1
+  is_true "${CLICOLOR-1}" && { [[ -t $fd ]] || [[ "$_ANTIDOTE_IS_TTY" == true ]] } || return 1
   zmodload -F zsh/terminfo p:terminfo 2>/dev/null
   (( ${terminfo[colors]:-0} >= 8 )) ||
     [[ "$COLORTERM" == (truecolor|24bit) || "$TERM" == (*color*|*rxvt*) ]]
@@ -1757,8 +1759,9 @@ antidote_bundle() {
 #
 # usage: antidote install [-h|--help] [-k|--kind <kind>] [-p|--path <path>]
 #                         [-c|--conditional <func>] [-b|--branch <branch>]
-#                         [--pre <func>] [--post <func>]
-#                         [-a|--autoload <path>] <bundle> [<bundlefile>]
+#                         [--pre <func>] [--post <func>] [--pin <sha>]
+#                         [--tag <tag>] [-a|--autoload <path>]
+#                         <bundle> [<bundlefile>]
 #
 antidote_install() {
   local arg bundle bundlefile bundledir bundlestr
@@ -1784,7 +1787,7 @@ antidote_install() {
       ;;
       --)   shift; break  ;;
       --*)
-        [[ "${arg#--}" == (autoload|branch|conditional|kind|path|pin|post|pre) ]] ||
+        [[ "${arg#--}" == (autoload|branch|conditional|kind|path|pin|post|pre|tag) ]] ||
           die "antidote: error: unknown flag '$arg', try --help"
         annotations+=( "${arg#--}:$2" ); shift
       ;;
@@ -2317,6 +2320,289 @@ antidote_path() {
 
 ##### SNAPSHOTS
 
+### Reject a date that git would silently read as "now".
+#
+# usage: pin_validate_asof <dir> <date>
+# Git's approxidate never fails: an unparseable string quietly becomes the
+# current time, which would pin everything at its newest commit.
+#
+pin_validate_asof() {
+  local dir="$1" asof="$2" probe nowval
+  # An epoch or an explicit "now" is unambiguous, so take it as given.
+  [[ "$asof" == (now|today|@<->) ]] && return 0
+  probe=$(gitq -C "$dir" rev-parse --since="$asof")
+  nowval=$(gitq -C "$dir" rev-parse --since=now)
+  probe=${probe#--max-age=} nowval=${nowval#--max-age=}
+  if [[ -z "$probe" || -z "$nowval" ]] || (( probe >= nowval - 2 )); then
+    warn "antidote: pin: '$asof' is not a date git understands"
+    return 1
+  fi
+}
+
+### Pick the ref a date lookup walks. Sets REPLY.
+#
+# usage: pin_asof_ref <dir> [<branch>]
+# Prefers the remote branch: a pinned clone sits detached, so walking HEAD
+# would hide every commit newer than the pin.
+#
+pin_asof_ref() {
+  local dir="$1" branch="$2" ref
+  if [[ -n "$branch" ]]; then
+    ref="origin/$branch"
+  else
+    ref=$(gitq -C "$dir" rev-parse --abbrev-ref origin/HEAD)
+  fi
+  if [[ -z "$ref" ]] || ! git_commit_sha "$dir" "$ref" >/dev/null; then
+    ref=HEAD
+  fi
+  typeset -g REPLY=$ref
+}
+
+### Resolve the SHA to pin a bundle at. Sets REPLY.
+#
+# usage: pin_resolve_sha <dir> <bundle-name> [<branch>] [<as-of>]
+# With <as-of>, the newest commit at or before that date; otherwise the
+# commit the clone has checked out now.
+#
+pin_resolve_sha() {
+  local dir="$1" bname="$2" branch="$3" asof="$4" sha
+  typeset -g REPLY=
+  if [[ ! -d "$dir" ]]; then
+    warn "antidote: pin: unable to clone $bname"
+    return 1
+  fi
+  if [[ -n "$asof" ]]; then
+    # Dates need history. Commits only, which is all a date lookup reads.
+    if git_is_shallow "$dir"; then
+      git_fetch "$dir" --filter=tree:0 --unshallow origin 2>/dev/null ||
+        git_unshallow_try "$dir"
+      if git_is_shallow "$dir"; then
+        warn "antidote: pin: unable to fetch the history of $bname, cannot resolve by date"
+        return 1
+      fi
+    fi
+    pin_asof_ref "$dir" "$branch"
+    sha=$(git_asof_sha "$dir" "$asof" "$REPLY")
+    if [[ -z "$sha" ]]; then
+      warn "antidote: pin: $bname has no commit at or before '$asof'"
+      return 1
+    fi
+  else
+    sha=$(git_sha "$dir")
+  fi
+  if [[ "$sha" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
+    warn "antidote: pin: $bname resolved to '$sha', which is not a commit SHA"
+    return 1
+  fi
+  typeset -g REPLY=$sha
+}
+
+### Set, replace, or remove the pin annotation on a bundle line. Sets REPLY.
+#
+# usage: pin_rewrite_line <line> [<sha>]
+# An empty <sha> removes the pin. Setting one also drops any tag:, which it
+# replaces. A trailing inline comment and carriage return stay put.
+#
+pin_rewrite_line() {
+  local line="$1" sha="$2" body tail cr=''
+  local -a match mbegin mend
+
+  if [[ "$line" == *$'\r' ]]; then
+    cr=$'\r'
+    line=${line%$'\r'}
+  fi
+
+  # Split off the first inline comment so an appended pin lands before it.
+  # The whitespace that introduced the comment stays with the comment.
+  body=${line%%[[:space:]]##\#*}
+  tail=${line#$body}
+
+  if [[ -n "$sha" && "$body" == (#b)(*[[:space:]])tag:[^[:space:]]#(*) ]]; then
+    body="${match[1]%%[[:space:]]##}${match[2]}"
+  fi
+  if [[ "$body" == (#b)(*[[:space:]])pin:[^[:space:]]#(*) ]]; then
+    if [[ -n "$sha" ]]; then
+      body="${match[1]}pin:${sha}${match[2]}"
+    else
+      body="${match[1]%%[[:space:]]##}${match[2]}"
+    fi
+  elif [[ -n "$sha" ]]; then
+    body+=" pin:${sha}"
+  fi
+
+  typeset -g REPLY="${body}${tail}${cr}"
+}
+
+### Pin bundles to a commit, or remove their pins, by rewriting bundle lines.
+#
+# usage: antidote pin [-h|--help] [-i|--in-place] [-f|--force] [-r|--remove]
+#                     [--as-of <date>] [--file <path>] [<bundle>...]
+# Reads bundle lines from arguments, stdin, --file, or the plugins file, and
+# writes them to stdout or, with -i, back to the source file.
+#
+antidote_pin() {
+  local o_help o_inplace o_force o_remove o_file o_asof
+  local input bundlefile bname dir pin branch asof sha bakfile tmpfile dtstmp target
+  local -i i count changed=0 failed=0 baknum=1
+  local -a lines
+  local -A shas pinned
+
+  # Messages go to stderr, since stdout is a plugins file. Each one is a '#'
+  # comment, so merged streams still parse, and colored for a terminal.
+  setup_color 2
+  exec 2> >(local line; while IFS= read -r line; do
+    [[ "$line" == '#'* ]] || line="# $line"
+    print -r -- "${fg[cyan]}${line}${reset_color}" >&2
+  done)
+
+  zparseopts ${ZPARSEOPTS} -- \
+    h=o_help    -help=h     \
+    i=o_inplace -in-place=i \
+    f=o_force   -force=f    \
+    r=o_remove  -remove=r   \
+    -file:=o_file           \
+    -as-of:=o_asof          ||
+    return 1
+  asof=${o_asof[2]:-}
+
+  if (( $#o_help )); then
+    usage
+    return
+  fi
+  if (( $#o_remove )) && { (( $#o_force )) || [[ -n "$asof" ]] }; then
+    die "antidote: pin: --remove cannot be combined with --force or --as-of"
+  fi
+
+  # Bundle arguments, else stdin, else the plugins file, so a bare
+  # `antidote pin` covers everything.
+  input=$(collect_input "$@")
+  if [[ -n "$input" ]]; then
+    (( $#o_file )) && die "antidote: pin: --file cannot be combined with bundle arguments or stdin"
+  else
+    bundlefile=${o_file[2]:-$_ANTIDOTE_BUNDLE_FILE}
+    [[ -r "$bundlefile" ]] || die "antidote: pin: cannot read '$bundlefile'"
+    input=$(<"$bundlefile")
+  fi
+
+  if (( $#o_inplace )); then
+    [[ -n "$bundlefile" ]] || die "antidote: pin: -i needs a file to write back to, not bundle arguments or stdin"
+    [[ -f "$bundlefile" ]] || die "antidote: pin: -i requires a regular file, got '$bundlefile'"
+  elif [[ -n "$bundlefile" && -e /dev/fd/1 && "$bundlefile" -ef /dev/fd/1 ]]; then
+    die "antidote: pin: refusing to read and write the same file, use -i"
+  fi
+
+  lines=("${(@f)input}")
+  bundle_parser <<<"$input"
+  bundle_check_critical || return 1
+  if (( _parsed_bundles[__has_errors__] )); then
+    for (( i = 1; i <= _parsed_bundles[__count__]; i++ )); do
+      [[ -n "${_parsed_bundles[$i,__error__]}" ]] || continue
+      warn "antidote: pin: line ${_parsed_bundles[$i,__lineno__]}: ${_parsed_bundles[$i,__error__]}"
+    done
+    die "antidote: pin: refusing to rewrite input that does not parse"
+  fi
+
+  count=${_parsed_bundles[__count__]:-0}
+  # pin: only holds SHAs, so catch a tag or branch name before cloning anything.
+  for (( i = 1; i <= count; i++ )); do
+    pin=${_parsed_bundles[$i,pin]:-}
+    [[ -z "$pin" || "$pin" == [0-9a-f](#c7,64) ]] && continue
+    die "antidote: pin: 'pin:$pin' is not a commit SHA; for a tag, use 'tag:$pin'"
+  done
+
+  if (( $#o_remove )); then
+    for (( i = 1; i <= count; i++ )); do
+      [[ -n "${_parsed_bundles[$i,pin]}" ]] || continue
+      pin_rewrite_line "${lines[${_parsed_bundles[$i,__lineno__]}]}"
+      lines[${_parsed_bundles[$i,__lineno__]}]=$REPLY
+      (( changed++ ))
+    done
+  else
+    # A pin has to come from somewhere, so clone what is missing.
+    for (( i = 1; i <= count; i++ )); do
+      [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+      [[ -e "${_parsed_bundles[$i,__dir__]}" ]] && continue
+      git_check_version || return 1
+      # Deepen in the foreground: a background deepen holds shallow.lock and
+      # races the unshallow below.
+      _ANTIDOTE_GIT_BG_DEEPEN=false source <(bulk_clone) >/dev/null
+      break
+    done
+
+    # The date is the same for every bundle, so validate it once.
+    if [[ -n "$asof" ]]; then
+      for (( i = 1; i <= count; i++ )); do
+        [[ -d "${_parsed_bundles[$i,__dir__]}" ]] || continue
+        pin_validate_asof "${_parsed_bundles[$i,__dir__]}" "$asof" || return 1
+        break
+      done
+    fi
+
+    for (( i = 1; i <= count; i++ )); do
+      [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+      pin=${_parsed_bundles[$i,pin]:-}
+      dir=${_parsed_bundles[$i,__dir__]}
+      # An existing pin only moves under --force.
+      [[ -n "$pin" ]] && ! (( $#o_force )) && continue
+
+      if [[ -n "${shas[$dir]}" ]]; then
+        sha=${shas[$dir]}
+      elif pin_resolve_sha "$dir" "${_parsed_bundles[$i,__name__]}" "${_parsed_bundles[$i,branch]:-}" "$asof"; then
+        sha=$REPLY
+        shas[$dir]=$sha
+        pinned[$dir]=${_parsed_bundles[$i,__name__]}
+      else
+        (( failed++ ))
+        continue
+      fi
+
+      [[ "$sha" == "$pin" && -z "${_parsed_bundles[$i,tag]}" ]] && continue
+      pin_rewrite_line "${lines[${_parsed_bundles[$i,__lineno__]}]}" "$sha"
+      lines[${_parsed_bundles[$i,__lineno__]}]=$REPLY
+      (( changed++ ))
+    done
+  fi
+
+  # A partial file looks pinned, which is worse than an error.
+  if (( failed )); then
+    die "antidote: pin: $failed bundle(s) could not be resolved, nothing written"
+  fi
+
+  # Update skips pinned bundles, so pin time is their last chance at history.
+  for dir bname in ${(kv)pinned}; do
+    git_is_shallow "$dir" || continue
+    zstyle -t ":antidote:bundle:$bname" shallow && continue
+    git_unshallow_try "$dir"
+  done
+
+  if (( $#o_inplace )); then
+    # An unchanged rewrite would still cost a backup of an identical file.
+    if (( changed == 0 )); then
+      warn "antidote: pin: nothing to do in '$bundlefile'"
+      return 0
+    fi
+    dtstmp=$(date -u '+%Y%m%d_%H%M%S')
+    # Rename onto the symlink's target, so a dotfiles link stays a link.
+    target=${bundlefile:A}
+    tmpfile="${target}.${dtstmp}.$$"
+    bakfile="${bundlefile:r}.${dtstmp}.bak"
+    # Second-granularity stamps, so never clobber an earlier backup.
+    while [[ -e "$bakfile" ]]; do
+      (( baknum++ ))
+      bakfile="${bundlefile:r}.${dtstmp}-${baknum}.bak"
+    done
+    printf '%s\n' "${lines[@]}" >| "$tmpfile" || die "antidote: pin: unable to write '$tmpfile'"
+    command cp -p "$target" "$bakfile" || die "antidote: pin: unable to back up '$bundlefile'"
+    command mv -f "$tmpfile" "$target" || die "antidote: pin: unable to replace '$bundlefile'"
+    warn "antidote: pin: rewrote $changed bundle(s) in '$bundlefile'"
+    warn "antidote: pin: backup saved to '$bakfile'"
+    warn "antidote: pin: run 'antidote bundle' to apply"
+  else
+    printf '%s\n' "${lines[@]}"
+  fi
+  return 0
+}
+
 ### Save, restore, or list snapshots of cloned bundle state.
 #
 # usage: antidote snapshot [home|list|remove|restore|save] [<file>]
@@ -2395,7 +2681,7 @@ snapshot_prune() {
 #
 setup_color() {
   typeset -g _ANTIDOTE_COLOR=''
-  if supports_color; then
+  if supports_color "$@"; then
     typeset -g _ANTIDOTE_COLOR=true
     autoload -Uz colors && colors
   else
@@ -2745,6 +3031,7 @@ commands:
   list      List cloned bundles
   path      Print the path of a cloned bundle
   snapshot  Save, restore, or list bundle snapshots
+  pin       Pin bundles to a commit
   init      Initialize the shell for dynamic bundles
 EOS
 _ANTIDOTE_HELP=${_ANTIDOTE_HELP%$'\n'}

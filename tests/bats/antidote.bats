@@ -43,6 +43,7 @@ commands:
   list      List cloned bundles
   path      Print the path of a cloned bundle
   snapshot  Save, restore, or list bundle snapshots
+  pin       Pin bundles to a commit
   init      Initialize the shell for dynamic bundles"
 }
 
