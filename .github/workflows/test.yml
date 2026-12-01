@@ -10,6 +10,9 @@ jobs:
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest]
+        # macOS runners are scarce: skip them on pushes to branches other than main.
+        exclude:
+          - os: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'macos-latest' || '' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
