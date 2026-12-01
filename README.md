@@ -26,8 +26,8 @@ Bundles (aka: Zsh plugins) are stored in a file typically called `.zsh_plugins.t
 
 ```zsh
 # .zsh_plugins.txt
-rupa/z              # some bash plugins work too
-sindresorhus/pure   # enhance your prompt
+rupa/z                 # some bash plugins work too
+romkatv/powerlevel10k  # enhance your prompt
 
 # you can even use Oh My Zsh plugins
 getantidote/use-omz
