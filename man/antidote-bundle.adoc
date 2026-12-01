@@ -109,7 +109,7 @@ zstyle ':antidote:bundle:*' shallow yes                       # every bundle
 zstyle ':antidote:bundle:foo/bar' shallow yes                 # just one
 ----
 
-The default is `no`. Pinned bundles are always left shallow, since a pin already fixes the commit. Loading, updating, pinning, and restoring a snapshot all work on a shallow bundle, and so does the commit list in the `antidote update` report. `antidote update` deepens any bundle it finds shallow unless that bundle is held shallow here, since the background fetch is best effort. Setting `min-age` on a bundle overrides holding it shallow: finding a commit old enough means searching history, which needs the full clone.
+The default is `no`. A bundle pinned to a full SHA is left shallow, since the pin already fixes the commit. An abbreviated pin fetches commit history, without file contents, to resolve it, and *antidote pin* fetches full history for the bundles it pins. Loading, updating, pinning, and restoring a snapshot all work on a shallow bundle, and so does the commit list in the `antidote update` report. `antidote update` deepens any bundle it finds shallow unless that bundle is held shallow here, since the background fetch is best effort. Setting `min-age` on a bundle overrides holding it shallow: finding a commit old enough means searching history, which needs the full clone.
 
 Cloned repo directory naming can be controlled with the following `zstyle`:
 
