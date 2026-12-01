@@ -2319,8 +2319,6 @@ antidote_path() {
   say $results
 }
 
-##### SNAPSHOTS
-
 ### Reject a date that git would silently read as "now".
 #
 # usage: pin_validate_asof <dir> <date>
@@ -2617,6 +2615,8 @@ antidote_pin() {
   fi
   return 0
 }
+
+##### SNAPSHOTS
 
 ### Save, restore, or list snapshots of cloned bundle state.
 #

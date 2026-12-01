@@ -132,7 +132,7 @@ Sections in file order. Grep the banner text to jump.
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | (top)                        | Zsh guard, sourced-vs-executed branch, config file source, `ANTIDOTE_ZSTYLES` eval, `:antidote:test setopts`                                                        |
 | `OUTPUT HELPERS`             | `die`, `say`, `warn`, `json_escape`, `confirm`                                                                                                                      |
-| `GIT HELPERS`                | `gits()` wrapper, `gitq()` quiet, `gitsay()` value-on-stdout + `git_*` one-liners, `git_checkout_pin`, `git_upstream_ref`, `git_rebase`, `git_reset_to`             |
+| `GIT HELPERS`                | `gits()` wrapper, `gitq()` quiet, `gitsay()` value-on-stdout + `git_*` one-liners, `git_checkout_pin`, `git_upstream_ref`, `git_rebase`, `git_reset_to`, `git_check_version`, `tag_pick`, `tag_range_parse`, `tag_resolve` |
 | `BUNDLE DISCOVERY & CLONING` | `find_bundles`, `bulk_clone`                                                                                                                                        |
 | `BUNDLE PARSER`              | `parse_using_directive`, `expand_using_subplugin`, `check_pin_branch_conflicts`, `bundle_parser`, `bundle_parser_serialize`                                         |
 | `INFO & USAGE`               | `version`, `diagnostics`, `usage`                                                                                                                                   |
@@ -141,7 +141,7 @@ Sections in file order. Grep the banner text to jump.
 | `BUNDLE DIRECTORIES`         | `bundle_dir`, `__bundle_dir_by_style`, `bundle_dir_cleanup`                                                                                                         |
 | `MATRIX PASSES`              | `bundle_dir_cleanup_pass`, `bundle_sync_pins`, `bundle_zcompile_pass`, `bundle_check_critical`                                                                      |
 | `SCRIPT GENERATION`          | `bundle_scripter`, `bundle_scripter_parallel`, `zsh_script`, `zsh_script_clone`, `zsh_script_render`, `autoload_script`                                             |
-| `COMMANDS`                   | `antidote_bundle`, `antidote_install`, `antidote_purge`, `update_one_bundle`, `antidote_update`, `antidote_home`, `antidote_init`, `antidote_list`, `antidote_path` |
+| `COMMANDS`                   | `antidote_bundle`, `antidote_install`, `antidote_purge`, `update_one_bundle`, `antidote_update`, `antidote_home`, `antidote_init`, `antidote_list`, `antidote_path`, `antidote_pin` + `pin_{validate_asof,asof_ref,resolve_sha,rewrite_line}` |
 | `SNAPSHOTS`                  | `antidote_snapshot` + `snapshot_{save,prune,list,remove,restore,pick,try_picker}`, `setup_color`, `setup_bat`                                                       |
 | `DISPATCH`                   | `private_dispatcher`, `antidote()`                                                                                                                                  |
 | `INITIALIZATION`             | Brace group reading every zstyle into `ANTIDOTE_*` globals, then `_ANTIDOTE_INIT_SCRIPT`, `_ANTIDOTE_HELP`, `antidote "$@"`                                         |
@@ -166,8 +166,8 @@ The flags let later passes skip themselves cheaply. `bundle_sync_pins` runs only
 
 Per-row keys (`_parsed_bundles[3,kind]`):
 
-- User annotation keys, stored verbatim: `kind`, `path`, `branch`, `pin`, `conditional`,
-  `autoload`, `pre`, `post`, `fpath-rule`
+- User annotation keys, stored verbatim: `kind`, `path`, `branch`, `pin`, `tag`,
+  `conditional`, `autoload`, `pre`, `post`, `fpath-rule`
 - Computed `__*` keys: `__bundle__` (the bundle word), `__type__`, `__name__`,
   `__url__`, `__short__`, `__dir__`, `__lineno__`, `__error__`, `__severity__`
 
@@ -176,7 +176,7 @@ out". User keys are passed through untouched.
 
 Severity has two levels. `error` skips the offending row and sets exit 1, but every
 other bundle still renders, so one typo does not cost the user their whole shell config.
-`critical` (conflicting or inconsistent `pin:`/`branch:` for a single bundle directory)
+`critical` (conflicting or inconsistent `pin:`/`branch:`/`tag:` for a single bundle directory)
 aborts the run via `bundle_check_critical`, since continuing would mean checking out a
 revision the user did not ask for.
 
