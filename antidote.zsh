@@ -145,12 +145,18 @@ git_submodule_update()  { gits -C "$1" submodule --quiet update --init --recursi
 git_url()               { gitsay -C "$1" config remote.origin.url; }
 git_checkout_pin() {
   local dir="$1" sha="$2" bname="$3"
-  if ! git_checkout_detach "$dir" "$sha" 2>/dev/null; then
-    if ! git_fetch "$dir" --depth 1 origin "$sha" 2>/dev/null \
-      || ! git_checkout_detach "$dir" "$sha"; then
-      warn "antidote: error: pin commit '$sha' not found for $bname"
-      return 1
-    fi
+  local -a fetch_args=(--depth 1 origin "$sha")
+  git_checkout_detach "$dir" "$sha" 2>/dev/null && return 0
+  # A remote only answers full IDs, so an abbreviation resolves against the
+  # fetched history instead: commits only, no file contents (tree:0).
+  if [[ "$sha" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
+    fetch_args=(--filter=tree:0 origin)
+    git_is_shallow "$dir" && fetch_args=(--unshallow $fetch_args)
+  fi
+  if ! git_fetch "$dir" $fetch_args 2>/dev/null \
+    || ! git_checkout_detach "$dir" "$sha" 2>/dev/null; then
+    warn "antidote: error: pin commit '$sha' not found for $bname"
+    return 1
   fi
 }
 
@@ -1087,7 +1093,8 @@ bundle_sync_pins() {
 
     bname=${_parsed_bundles[$i,__name__]}
     current_pin=$(git_config_get "$bundle_path" antidote.pin)
-    if [[ "$current_pin" != "$pin" ]] || [[ "$(git_sha "$bundle_path")" != "$pin" ]]; then
+    # Prefix match, so an abbreviated pin already in place is left alone.
+    if [[ "$current_pin" != "$pin" ]] || [[ "$(git_sha "$bundle_path")" != $pin* ]]; then
       if ! git_checkout_pin "$bundle_path" "$pin" "$bname"; then
         return 1
       fi
@@ -1480,9 +1487,9 @@ zsh_script() {
     bundle_path=$bundle_str
   fi
   if [[ -n "$pin" ]] && [[ "$btype" == (repo|url|ssh_url) ]]; then
-    # A full SHA-1 (40) or SHA-256 (64) commit ID, from git's two object formats.
-    if [[ "$pin" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
-      warn "antidote: error: pin requires a full commit SHA (40 or 64 hex characters), got '$pin'"
+    # Full SHA-1 (40) or SHA-256 (64) IDs, or an abbreviation as short as git's own.
+    if [[ "$pin" != [0-9a-f](#c7,64) ]]; then
+      warn "antidote: error: pin requires a commit SHA of 7 to 64 hex characters, got '$pin'"
       return 1
     fi
   fi

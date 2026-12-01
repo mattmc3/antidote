@@ -2,12 +2,12 @@
 .\"     Title: antidote-bundle
 .\"    Author: [see the "AUTHOR(S)" section]
 .\" Generator: Asciidoctor 2.0.26
-.\"      Date: 2026-08-06
+.\"      Date: 2026-12-01
 .\"    Manual: Antidote Manual
 .\"    Source: antidote
 .\"  Language: English
 .\"
-.TH "ANTIDOTE\-BUNDLE" "1" "2026-08-06" "antidote" "Antidote Manual"
+.TH "ANTIDOTE\-BUNDLE" "1" "2026-12-01" "antidote" "Antidote Manual"
 .ie \n(.g .ds Aq \(aq
 .el       .ds Aq '
 .ss \n[.ss] 0
@@ -145,7 +145,7 @@ The autoload annotation allows you to autoload a zsh functions directory in addi
 .sp
 \f(CRpin\fP
 .RS 4
-The pin annotation allows you to lock a bundle to a specific commit SHA. A full SHA is required: 40 characters, or 64 for a repo using SHA\-256. A short SHA is an error. A pinned bundle will be cloned at the specified commit and will be skipped during \f(CRantidote update\fP. This is useful for preventing unwanted upstream changes from affecting your environment. Use \f(CRbranch:\fP for tags or branches.
+The pin annotation allows you to lock a bundle to a specific commit SHA. The SHA can be full (40 characters, or 64 for a repo using SHA\-256) or abbreviated to at least 7. A full SHA is the stronger lock: anyone who can push to the repo can create a commit with the same short prefix. A pinned bundle will be cloned at the specified commit and will be skipped during \f(CRantidote update\fP. This is useful for preventing unwanted upstream changes from affecting your environment. Use \f(CRbranch:\fP for tags or branches.
 .RE
 .sp
 Lines can also start with a directive. A directive occupies the first word of a line, is not a bundle itself, and affects the lines that follow it.

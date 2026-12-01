@@ -44,8 +44,9 @@ zstyle ':antidote:test:git' autostash off"
   assert_output "$expected_sha"
 }
 
-@test "a pin that is neither length is rejected" {
-  run antidote __private__ zsh_script __bundle__ sha256/pinme pin "${V100:0:50}"
-  assert_failure
-  assert_output --partial "pin requires a full commit SHA (40 or 64 hex characters)"
+@test "a short SHA-256 pin checks out the matching commit" {
+  run antidote bundle "sha256/pinme pin:${V100:0:12}"
+  assert_success
+  run git -C "$SHADIR" rev-parse HEAD
+  assert_output "$V100"
 }

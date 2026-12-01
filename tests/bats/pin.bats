@@ -94,10 +94,45 @@ source "$HOME/.cache/antidote/fakegitsite.com/pintest/pinme/pinme.plugin.zsh"'
 
 # Short SHAs are rejected because the git protocol cannot resolve them
 # on remotes.
-@test "short SHA is rejected" {
-  run antidote bundle 'pintest/pinme pin:64642c5'
+@test "a pin shorter than 7 characters is rejected" {
+  run antidote __private__ zsh_script __bundle__ pintest/pinme kind clone pin 64642c
   assert_failure
-  assert_output --partial "pin requires a full commit SHA (40 or 64 hex characters), got '64642c5'"
+  assert_output --partial "pin requires a commit SHA of 7 to 64 hex characters, got '64642c'"
+  [ ! -d "$PINDIR" ]
+}
+
+@test "a short pin clones and checks out the matching commit" {
+  run antidote bundle "pintest/pinme pin:${PIN_V100:0:7}"
+  assert_success
+  run git -C "$PINDIR" rev-parse HEAD
+  assert_output "$PIN_V100"
+  run git -C "$PINDIR" config --get antidote.pin
+  assert_output "${PIN_V100:0:7}"
+  # Resolved against commits only, not a full history with file contents.
+  run git -C "$PINDIR" config --get remote.origin.partialclonefilter
+  assert_output "tree:0"
+}
+
+@test "a short pin moves a clone held shallow" {
+  # Held shallow, so the commit isn't local and has to be fetched.
+  ZSTYLES+="
+zstyle ':antidote:bundle:pintest/pinme' shallow yes"
+  antidote bundle 'pintest/pinme' >/dev/null
+  run git -C "$PINDIR" rev-parse --is-shallow-repository
+  assert_output "true"
+  run antidote bundle "pintest/pinme pin:${PIN_V100:0:7}"
+  assert_success
+  run git -C "$PINDIR" rev-parse HEAD
+  assert_output "$PIN_V100"
+  run git -C "$PINDIR" config --get remote.origin.partialclonefilter
+  assert_output "tree:0"
+}
+
+@test "an unknown short pin fails and cleans up the clone" {
+  run antidote __private__ zsh_script __bundle__ pintest/pinme kind clone pin deadbee
+  assert_failure
+  assert_output --partial "pin commit 'deadbee' not found for pintest/pinme"
+  [ ! -d "$PINDIR" ]
 }
 
 @test "list --long shows the pin" {
@@ -150,7 +185,7 @@ source "$HOME/.cache/antidote/fakegitsite.com/pintest/pinme/pinme.plugin.zsh"'
 @test "pin with a non-SHA value is rejected without cloning" {
   run antidote __private__ zsh_script __bundle__ pintest/pinme kind clone pin v99.0.0
   assert_failure
-  assert_output --partial "pin requires a full commit SHA (40 or 64 hex characters), got 'v99.0.0'"
+  assert_output --partial "pin requires a commit SHA of 7 to 64 hex characters, got 'v99.0.0'"
   [ ! -d "$PINDIR" ]
 }
 

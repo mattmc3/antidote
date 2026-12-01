@@ -96,7 +96,7 @@ describes which annotations _have meaning_ where, not which ones are accepted.
 | `kind:`          | `zsh` \| `fpath` \| `path` \| `clone` \| `defer` \| `autoload`; anything else is an error |
 | `path:`          | subdirectory or file inside the bundle                                                    |
 | `branch:`        | git branch name                                                                           |
-| `pin:`           | full lowercase hex commit SHA, 40 characters (SHA-1) or 64 (SHA-256); a short SHA is an error |
+| `pin:`           | lowercase hex commit SHA, 7 to 64 characters: full (40 for SHA-1, 64 for SHA-256) or abbreviated |
 | `conditional:`   | name of a zero-argument function                                                          |
 | `pre:` / `post:` | name of a zero-argument function                                                          |
 | `autoload:`      | functions directory inside the bundle                                                     |
@@ -136,7 +136,7 @@ Fatal to the line (the entry is dropped, the run exits non-zero):
 - `invalid preset: target` - unresolvable target.
 - `invalid bundle` - unresolvable type, or a bare word with no active `using:`.
 - `Expecting 'key:value' form for annotation` - an annotation word with no `:`.
-- `pin requires a full commit SHA (40 or 64 hex characters)` - a short SHA.
+- `pin requires a commit SHA of 7 to 64 hex characters` - fewer than 7, or not hex.
 - `unexpected fpath rule` - a `fpath-rule:` other than `append`/`prepend`.
 - `unexpected kind value` - a `kind:` outside the listed values.
 
