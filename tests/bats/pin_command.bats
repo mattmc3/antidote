@@ -479,7 +479,7 @@ zstyle ':antidote:test:git' background-deepen yes"
   assert_output --regexp '^dino/saur pin:[0-9a-f]{40}$'
 }
 
-@test "pin turns a tag: line into a pin of its checkout" {
+@test "pin turns a tag: line into a pin of its tag" {
   antidote bundle 'vertest/tagged tag:v1.2.0' &>/dev/null
   local sha
   sha=$(git -C "$AHOME/fakegitsite.com/vertest/tagged" rev-parse HEAD)
@@ -499,4 +499,35 @@ zstyle ':antidote:test:git' background-deepen yes"
   run_out antidote pin 'sha256/pinme'
   assert_success
   assert_output --regexp '^sha256/pinme pin:[0-9a-f]{64}$'
+}
+
+@test "pin resolves a tag: line to the tag, not a stale checkout" {
+  antidote bundle 'vertest/tagged' &>/dev/null
+  local want
+  want=$(git -C "$AHOME/fakegitsite.com/vertest/tagged" rev-parse 'v1.2.0^{commit}')
+  run_out antidote pin 'vertest/tagged tag:v1.2.0'
+  assert_success
+  assert_output "vertest/tagged pin:$want"
+}
+
+@test "pin resolves a tag: range to its highest match" {
+  antidote bundle 'vertest/tagged' &>/dev/null
+  local want
+  want=$(git -C "$AHOME/fakegitsite.com/vertest/tagged" rev-parse 'v1.10.0^{commit}')
+  run_out antidote pin 'vertest/tagged tag:^1.2'
+  assert_success
+  assert_output "vertest/tagged pin:$want"
+}
+
+@test "pin fetches a tag a shallow clone lacks" {
+  ZSTYLES+="
+zstyle ':antidote:bundle:vertest/tagged' shallow yes"
+  antidote bundle 'vertest/tagged' &>/dev/null
+  run git -C "$AHOME/fakegitsite.com/vertest/tagged" rev-parse --verify --quiet 'refs/tags/v1.2.0'
+  assert_failure
+  run_out antidote pin 'vertest/tagged tag:v1.2.0'
+  assert_success
+  local want
+  want=$(git -C "$AHOME/fakegitsite.com/vertest/tagged" rev-parse 'v1.2.0^{commit}')
+  assert_output "vertest/tagged pin:$want"
 }

@@ -2361,12 +2361,12 @@ pin_asof_ref() {
 
 ### Resolve the SHA to pin a bundle at. Sets REPLY.
 #
-# usage: pin_resolve_sha <dir> <bundle-name> [<branch>] [<as-of>]
-# With <as-of>, the newest commit at or before that date; otherwise the
-# commit the clone has checked out now.
+# usage: pin_resolve_sha <dir> <bundle-name> [<branch>] [<as-of>] [<tag>]
+# With <as-of>, the newest commit at or before that date; with <tag>, the
+# commit that tag: names; otherwise the commit the clone has checked out now.
 #
 pin_resolve_sha() {
-  local dir="$1" bname="$2" branch="$3" asof="$4" sha
+  local dir="$1" bname="$2" branch="$3" asof="$4" tag="$5" sha tagname
   typeset -g REPLY=
   if [[ ! -d "$dir" ]]; then
     warn "antidote: pin: unable to clone $bname"
@@ -2386,6 +2386,19 @@ pin_resolve_sha() {
     sha=$(git_asof_sha "$dir" "$asof" "$REPLY")
     if [[ -z "$sha" ]]; then
       warn "antidote: pin: $bname has no commit at or before '$asof'"
+      return 1
+    fi
+  elif [[ -n "$tag" ]]; then
+    # The clone may still sit on an older tag or branch, so ask the tag.
+    tag_pick "$(git_url "$dir")" "$tag" "$bname" || return 1
+    tagname=$REPLY
+    sha=$(git_commit_sha "$dir" "refs/tags/$tagname")
+    if [[ -z "$sha" ]]; then
+      git_fetch "$dir" origin tag "$tagname" 2>/dev/null
+      sha=$(git_commit_sha "$dir" "refs/tags/$tagname")
+    fi
+    if [[ -z "$sha" ]]; then
+      warn "antidote: pin: unable to fetch tag $tagname for $bname"
       return 1
     fi
   else
@@ -2548,7 +2561,8 @@ antidote_pin() {
 
       if [[ -n "${shas[$dir]}" ]]; then
         sha=${shas[$dir]}
-      elif pin_resolve_sha "$dir" "${_parsed_bundles[$i,__name__]}" "${_parsed_bundles[$i,branch]:-}" "$asof"; then
+      elif pin_resolve_sha "$dir" "${_parsed_bundles[$i,__name__]}" \
+          "${_parsed_bundles[$i,branch]:-}" "$asof" "${_parsed_bundles[$i,tag]:-}"; then
         sha=$REPLY
         shas[$dir]=$sha
         pinned[$dir]=${_parsed_bundles[$i,__name__]}

@@ -16,7 +16,7 @@ Bundles come from the arguments, else stdin, else *--file*, else your plugins fi
 
 * A bundle with no pin is pinned at the commit its clone has checked out now. Missing bundles are cloned first.
 * A bundle that already has a pin keeps it, unless *--force*.
-* A `tag:` line gets a pin of the commit it has checked out, and loses the `tag:`.
+* A `tag:` line gets a pin of the commit its tag names (the highest match, for a range), and loses the `tag:`.
 * `pin:` only holds commit SHAs. A tag name there is an error; use `tag:` instead.
 
 Pinned bundles are skipped by *antidote update*, so *antidote-pin* also fetches the full history of each bundle it pins, unless the `shallow` zstyle holds it shallow.
