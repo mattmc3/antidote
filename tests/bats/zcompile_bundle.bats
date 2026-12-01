@@ -95,3 +95,10 @@ source "$HOME/.zsh/custom/plugins/mytheme/mytheme.zsh-theme"'
   [ "$zfile.zwc" -nt "$zfile" ]
   [ ! -e "$zfile.zwc.old" ]
 }
+
+@test "a lone new bundle is zcompiled on its first bundle" {
+  ZSTYLES="zstyle ':antidote:bundle:foo/bar' zcompile yes"
+  antidote bundle foo/bar >/dev/null
+  run find "$AHOME" -name '*.zwc'
+  assert_output --partial '.zwc'
+}

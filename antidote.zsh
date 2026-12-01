@@ -1666,7 +1666,7 @@ zsh_script() {
 # usage: antidote bundle [-h|--help] <bundle>...
 #
 antidote_bundle() {
-  local o_help bundle_output err=0 i
+  local o_help bundle_output err=0 i need_clone=0
   local -a zcompile_script
 
   # Ensure all stderr from this function starts with '#' so redirected bundle
@@ -1703,6 +1703,7 @@ antidote_bundle() {
     [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
     [[ -e "${_parsed_bundles[$i,__dir__]}" ]] && continue
     git_check_version || return 1
+    need_clone=1
     break
   done
 
@@ -1717,10 +1718,8 @@ antidote_bundle() {
     '  builtin zcompile ${staticfile}'
     '}'
   )
-  # Clone all missing repos in parallel, sync pins, zcompile
-  if (( _parsed_bundles[__count__] > 1 )); then
-    source <(bulk_clone)
-  fi
+  # Clone missing repos before the zcompile pass, so new bundles get compiled.
+  (( need_clone )) && source <(bulk_clone)
   (( _parsed_bundles[__has_pins__] )) && { bundle_sync_pins || return 1 }
   bundle_zcompile_pass
 
