@@ -49,6 +49,14 @@ source "$HOME/.cache/antidote/fakegitsite.com/pintest/pinme/pinme.plugin.zsh"'
   assert_output --partial "skipping update for pinned bundle: pintest/pinme (at 64642c5...)"
 }
 
+@test "update succeeds when every bundle is pinned" {
+  antidote bundle "pintest/pinme pin:$PIN_V100" >/dev/null
+  run antidote update
+  assert_success
+  assert_output --partial "Bundle updates complete."
+  refute_output --partial "update failed"
+}
+
 @test "re-bundling with a new pin advances the checkout" {
   antidote bundle "pintest/pinme pin:$PIN_V100" >/dev/null
   antidote bundle "pintest/pinme pin:$PIN_V110" >/dev/null

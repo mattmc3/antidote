@@ -1913,7 +1913,7 @@ antidote_update() {
 
   # Display each worker's report and aggregate its exit status. Iterate by
   # slot so the repo name is known even when reports collide by short name.
-  for slot in {1..$#worker_repos}; do
+  for (( slot = 1; slot <= $#worker_repos; slot++ )); do
     tmpfile="$tmpdir/$slot.output"
     report_repo=$worker_repos[$slot]
 
