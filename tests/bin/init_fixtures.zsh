@@ -555,6 +555,21 @@ setup_fixture_sha256_pinme() {
   git -C "$bare" config uploadpack.allowAnySHA1InWant true
 }
 
+# Tags for tag: range tests. v1.10.0 sits on an older commit than v1.2.0, so the
+# highest version is neither the newest tag nor HEAD.
+setup_fixture_vertest_tagged() {
+  local url dir tag
+  url="https://fakegitsite.com/vertest/tagged"
+  make_fixture "$url" "plugin.zsh"
+  dir=$(get_fixture_dir "$url")
+  git -C "$dir" tag v1.0
+  for tag in v1.10.0 v1.2.0 v2.0.0-rc1 nightly; do
+    printf '%s\n' "# $tag" >> "$dir/tagged.plugin.zsh"
+    commit_and_record "$dir" "vertest/tagged-$tag" "$tag"
+    git -C "$dir" tag "$tag"
+  done
+  git -C "$dir" push --quiet origin --tags
+}
 
 init_git_environment
 clean
@@ -578,6 +593,7 @@ setup_fixture_sub_child
 setup_fixture_sub_parent
 setup_fixture_devhead_devrepo
 setup_fixture_sha256_pinme
+setup_fixture_vertest_tagged
 
 # Generate the fixture_shas.tsv and gitconfig files
 generate_fixture_shas
