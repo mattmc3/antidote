@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Build and install Git 2.29.0 from source, the oldest git antidote 2.4 supports
-RUN wget -q https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.29.0.tar.xz \
+RUN wget -nv https://cdn.kernel.org/pub/software/scm/git/git-2.29.0.tar.xz \
     && tar -xf git-2.29.0.tar.xz \
     && cd git-2.29.0 \
     && make prefix=/usr -j$(nproc) \
