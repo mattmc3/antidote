@@ -74,8 +74,9 @@ function _antidote {
             '(-p --path)'{-p,--path}'[A relative subpath within the bundle where the plugin is located]:path:' \
             '(-a --autoload)'{-a,--autoload}'[A relative subpath within the bundle where autoload function files are located]:path:' \
             '(-c --conditional)'{-c,--conditional}'[A conditional function used to check whether to load the bundle]:function:' \
-            '(-b --branch)'{-b,--branch}'[The git branch to use]:branch:' \
-            '--pin[Pin the bundle to a specific commit SHA]:sha:' \
+            '(-b --branch -t --tag)'{-b,--branch}'[The git branch to use]:branch:' \
+            '(-t --tag)--pin[Pin the bundle to a specific commit SHA]:sha:' \
+            '(-t --tag --pin -b --branch)'{-t,--tag}'[Check out a tag or the newest release in a range]:tag:' \
             '--pre[A function to be called prior to loading the bundle]:function:' \
             '--post[A function to be called after loading the bundle]:function:' \
             '1:bundle:' \
@@ -98,8 +99,21 @@ function _antidote {
             "*::antidote bundles:_antidote_installed_bundles" \
             && ret=0
           ;;
+        (pin)
+          _arguments \
+            '(- *)'{-h,--help}'[Show usage information]' \
+            '(-i --in-place)'{-i,--in-place}'[Rewrite the plugins file instead of writing to stdout]' \
+            '(-f --force -r --remove)'{-f,--force}'[Move pins that are already set]' \
+            '(-r --remove -f --force --as-of)'{-r,--remove}'[Remove pins instead of setting them]' \
+            '(-r --remove)--as-of[Pin to the newest commit at or before a date]:date:' \
+            '--file[Read bundle lines from this file]:bundle file:_files' \
+            '*: :_antidote_installed_bundles' \
+            && ret=0
+          ;;
         (snapshot)
-          if (( CURRENT == 2 )); then
+          if (( CURRENT == 2 )) && [[ "$PREFIX" == -* ]]; then
+            _arguments '(- *)'{-h,--help}'[Show usage information]' && ret=0
+          elif (( CURRENT == 2 )); then
             local -a snapshot_cmds=(
               'home:Show the snapshot directory'
               'list:List available snapshots'

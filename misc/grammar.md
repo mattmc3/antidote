@@ -68,6 +68,7 @@ describes which annotations _have meaning_ where, not which ones are accepted.
 | `path:`          | subpath prefix for words | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | `branch:`        |        inherited         | :white_check_mark: | :white_check_mark: |         -          |
 | `pin:`           |        inherited         | :white_check_mark: | :white_check_mark: |         -          |
+| `tag:`           |        inherited         | :white_check_mark: | :white_check_mark: |         -          |
 | `conditional:`   |        inherited         | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | `pre:` / `post:` |        inherited         | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | `autoload:`      |        inherited         | :white_check_mark: | :white_check_mark: | :white_check_mark: |
@@ -75,7 +76,7 @@ describes which annotations _have meaning_ where, not which ones are accepted.
 
 - **git bundle** is type `repo`, `url`, or `ssh_url`. **local bundle** is `path`, `dir`,
   or `file`.
-- `branch:` and `pin:` only reach git, so they do nothing on a local bundle.
+- `branch:`, `pin:`, and `tag:` only reach git, so they do nothing on a local bundle.
 - On `using:`, annotations serve two roles: `path:` and `kind:` configure how bare words
   are expanded, and everything else is inherited by those words. A word's own annotation
   overrides the inherited one. The `using:` entry itself is forced to `kind:clone` and
@@ -96,7 +97,8 @@ describes which annotations _have meaning_ where, not which ones are accepted.
 | `kind:`          | `zsh` \| `fpath` \| `path` \| `clone` \| `defer` \| `autoload`; anything else is an error |
 | `path:`          | subdirectory or file inside the bundle                                                    |
 | `branch:`        | git branch name                                                                           |
-| `pin:`           | full 40-character lowercase hex commit SHA; a short SHA is an error                       |
+| `pin:`           | lowercase hex commit SHA, 7 to 64 characters: full (40 for SHA-1, 64 for SHA-256) or abbreviated |
+| `tag:`           | a tag name, or a range: `*` \| `^N` \| `^N.M` \| `^N.M.P`                                      |
 | `conditional:`   | name of a zero-argument function                                                          |
 | `pre:` / `post:` | name of a zero-argument function                                                          |
 | `autoload:`      | functions directory inside the bundle                                                     |
@@ -136,14 +138,19 @@ Fatal to the line (the entry is dropped, the run exits non-zero):
 - `invalid preset: target` - unresolvable target.
 - `invalid bundle` - unresolvable type, or a bare word with no active `using:`.
 - `Expecting 'key:value' form for annotation` - an annotation word with no `:`.
-- `pin requires a full 40-character commit SHA` - a short SHA.
+- `pin requires a commit SHA of 7 to 64 hex characters` - fewer than 7, or not hex.
+- `unsupported tag range` - a `tag:` range other than the listed forms.
+- `is not a tag name or range` - a `tag:` value git would not allow as a tag name.
+- `no version tag matching` / `has no version tags` - a `tag:` range the repo's tags can't
+  satisfy. Unlike the errors above, this is found at clone time, not parse time.
 - `unexpected fpath rule` - a `fpath-rule:` other than `append`/`prepend`.
 - `unexpected kind value` - a `kind:` outside the listed values.
 
 Fatal to the whole run, before any cloning:
 
-- conflicting `pin:`/`branch:` for one bundle directory
-- inconsistent `pin:`/`branch:` across entries sharing a bundle directory
+- conflicting `pin:`/`branch:`/`tag:` for one bundle directory
+- inconsistent `pin:`/`branch:`/`tag:` across entries sharing a bundle directory
+- `tag:` combined with `pin:` or `branch:` on one entry
 
 An entry with an error is never cloned and emits no load script. When one line trips
 several errors, the last one is the one reported.

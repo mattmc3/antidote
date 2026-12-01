@@ -2,12 +2,12 @@
 .\"     Title: antidote-install
 .\"    Author: [see the "AUTHOR(S)" section]
 .\" Generator: Asciidoctor 2.0.26
-.\"      Date: 2026-03-23
+.\"      Date: 2026-12-01
 .\"    Manual: Antidote Manual
 .\"    Source: antidote
 .\"  Language: English
 .\"
-.TH "ANTIDOTE\-INSTALL" "1" "2026-03-23" "antidote" "Antidote Manual"
+.TH "ANTIDOTE\-INSTALL" "1" "2026-12-01" "antidote" "Antidote Manual"
 .ie \n(.g .ds Aq \(aq
 .el       .ds Aq '
 .ss \n[.ss] 0
@@ -31,7 +31,7 @@
 antidote-install \- install a bundle
 .SH "SYNOPSIS"
 .sp
-\fBantidote install\fP [\-h|\-\-help] [\-k|\-\-kind <kind>] [\-p|\-\-path <path>] [\-a|\-\-autoload <path>] [\-c|\-\-conditional <func>] [\-\-pre <func>] [\-\-post <func>] [\-\-pin <sha>] [\-b|\-\-branch <branch>] <bundle> [<bundlefile>]
+\fBantidote install\fP [\-h|\-\-help] [\-k|\-\-kind <kind>] [\-p|\-\-path <path>] [\-a|\-\-autoload <path>] [\-c|\-\-conditional <func>] [\-\-pre <func>] [\-\-post <func>] [\-\-pin <sha>] [\-t|\-\-tag <tag>] [\-b|\-\-branch <branch>] <bundle> [<bundlefile>]
 .SH "DESCRIPTION"
 .sp
 \fBantidote\-install\fP clones a new bundle and adds it to your plugins file.
@@ -90,6 +90,11 @@ A function to be called after loading the bundle.
 \fB\-\-pin <sha>\fP
 .RS 4
 Pin the bundle to a specific commit SHA. Pinned bundles are skipped during \f(CRantidote update\fP.
+.RE
+.sp
+\fB\-t, \-\-tag <tag>\fP
+.RS 4
+Check out a tag, or the newest release matching a range (eg: \f(CR\*(Aq^1\*(Aq\fP). See \fBantidote\-bundle\fP for \f(CRtag:\fP.
 .RE
 .sp
 \fB<bundle>\fP

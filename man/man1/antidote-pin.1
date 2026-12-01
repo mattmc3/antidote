@@ -1,0 +1,164 @@
+'\" t
+.\"     Title: antidote-pin
+.\"    Author: [see the "AUTHOR(S)" section]
+.\" Generator: Asciidoctor 2.0.26
+.\"      Date: 2026-12-01
+.\"    Manual: Antidote Manual
+.\"    Source: antidote
+.\"  Language: English
+.\"
+.TH "ANTIDOTE\-PIN" "1" "2026-12-01" "antidote" "Antidote Manual"
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.ss \n[.ss] 0
+.nh
+.ad l
+.de URL
+\fI\\$2\fP <\\$1>\\$3
+..
+.als MTO URL
+.if \n[.g] \{\
+.  mso www.tmac
+.  am URL
+.    ad l
+.  .
+.  am MTO
+.    ad l
+.  .
+.  LINKSTYLE blue R < >
+.\}
+.SH "NAME"
+antidote-pin \- pin bundles to a commit
+.SH "SYNOPSIS"
+.sp
+\fBantidote pin\fP [\-h|\-\-help] [\-i|\-\-in\-place] [\-f|\-\-force] [\-r|\-\-remove] [\-\-as\-of <date>] [\-\-file <path>] [<bundle>.\|.\|.]
+.SH "DESCRIPTION"
+.sp
+\fBantidote\-pin\fP adds a \f(CRpin:\fP annotation with a full commit SHA to each bundle line and prints the lines back out. It doesn\(cqt check anything out; run \fBantidote bundle\fP afterward to apply the pins.
+.sp
+Bundles come from the arguments, else stdin, else \fB\-\-file\fP, else your plugins file, so a bare \f(CRantidote pin\fP pins everything. Output goes to stdout, so \f(CRantidote pin | diff \-u ~/.zsh_plugins.txt \-\fP shows the change first. Use \fB\-i\fP to rewrite the file in place; never redirect onto the file being read.
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+A bundle with no pin is pinned at the commit its clone has checked out now. Missing bundles are cloned first.
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+A bundle that already has a pin keeps it, unless \fB\-\-force\fP.
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+A \f(CRtag:\fP line gets a pin of the commit its tag names (the highest match, for a range), and loses the \f(CRtag:\fP.
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+\f(CRpin:\fP only holds commit SHAs. A tag name there is an error; use \f(CRtag:\fP instead.
+.RE
+.sp
+Pinned bundles are skipped by \fBantidote update\fP, so \fBantidote\-pin\fP also fetches the full history of each bundle it pins, unless the \f(CRshallow\fP zstyle holds it shallow.
+.SH "OPTIONS"
+.sp
+\fB\-h, \-\-help\fP
+.RS 4
+Show the help documentation.
+.RE
+.sp
+\fB\-i, \-\-in\-place\fP
+.RS 4
+Rewrite the source file instead of writing to stdout, keeping a timestamped \f(CR.bak\fP beside it.
+.RE
+.sp
+\fB\-f, \-\-force\fP
+.RS 4
+Move pins that are already set.
+.RE
+.sp
+\fB\-r, \-\-remove\fP
+.RS 4
+Remove \f(CRpin:\fP annotations instead of setting them.
+.RE
+.sp
+\fB\-\-as\-of <date>\fP
+.RS 4
+Pin to the newest commit at or before \f(CR<date>\fP, in any format git understands (eg: \f(CR2026\-07\-01\fP, \f(CR"3 weeks ago"\fP).
+.RE
+.sp
+\fB\-\-file <path>\fP
+.RS 4
+Read bundle lines from \f(CR<path>\fP instead of the plugins file.
+.RE
+.sp
+\fB<bundle>.\|.\|.\fP
+.RS 4
+Bundle lines to pin. Their other annotations are kept.
+.RE
+.SH "EXAMPLES"
+.sp
+.if n .RS 4
+.nf
+.fam C
+antidote pin\&                       # pin every bundle in your plugins file at its current commit
+antidote pin \-i\&                    # same, rewriting the plugins file
+antidote pin \-i \-\-as\-of 2026\-07\-01 # roll every bundle back to a known\-good day
+antidote pin \-\-remove \-i\&           # remove all pins
+.fam
+.fi
+.if n .RE
+.SH "BUGS"
+.sp
+See GitHub Issues: \c
+.URL "https://github.com/mattmc3/antidote/issues" "" ""
+.SH "AUTHORS"
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+Copyright (c) 2021\-2026 Matt McElheny
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+antidote contributors: \c
+.URL "https://github.com/mattmc3/antidote/graphs/contributors" "" ""
+.RE
+.SH "LICENSE"
+.sp
+MIT

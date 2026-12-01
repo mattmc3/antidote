@@ -76,7 +76,7 @@ contexts:
         1: entity.other.attribute-name
         2: punctuation.separator.key-value
       push: annotation-function-value
-    - match: '\b(branch|autoload|pin|fpath-rule|path)(:)'
+    - match: '\b(branch|autoload|pin|tag|fpath-rule|path)(:)'
       captures:
         1: entity.other.attribute-name
         2: punctuation.separator.key-value

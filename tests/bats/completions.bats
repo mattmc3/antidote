@@ -45,3 +45,13 @@ setup() {
     assert_output --partial "$kind"
   done
 }
+
+@test "_antidote completes every flag in the man page synopses" {
+  local adoc cmd flag
+  for adoc in man/antidote-*.adoc; do
+    cmd=${adoc#man/antidote-}; cmd=${cmd%.adoc}
+    for flag in $(grep -A1 '^== Synopsis' "$adoc" | grep -oE -- '--[a-z-]+' | sort -u); do
+      grep -qF -- "$flag" functions/_antidote || fail "$cmd $flag has no completion"
+    done
+  done
+}

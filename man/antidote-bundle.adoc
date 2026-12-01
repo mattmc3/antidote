@@ -38,7 +38,12 @@ Bundles also support annotations. Annotations allow you have finer grained contr
 `autoload`::
   The autoload annotation allows you to autoload a zsh functions directory in addition to however the plugin was loaded as specified by `kind`. Supply a relative path to autoload (eg: `autoload:functions`).
 `pin`::
-  The pin annotation allows you to lock a bundle to a specific commit SHA. A full 40-character SHA is required; a short SHA is an error. A pinned bundle will be cloned at the specified commit and will be skipped during `antidote update`. This is useful for preventing unwanted upstream changes from affecting your environment. Use `branch:` for tags or branches.
+  The pin annotation allows you to lock a bundle to a specific commit SHA. The SHA can be full (40 characters, or 64 for a repo using SHA-256) or abbreviated to at least 7. A full SHA is the stronger lock: anyone who can push to the repo can create a commit with the same short prefix. A pinned bundle will be cloned at the specified commit and will be skipped during `antidote update`. This is useful for preventing unwanted upstream changes from affecting your environment. Use `tag:` for tags and `branch:` for branches.
+`tag`::
+  Use a tag instead of the default branch. Ranges only consider version-number tags (`v1.2.3`, `1.2`) and skip pre-releases like `v2.0.0-rc1`. Bundling fails if no tag matches. Can't be combined with `pin:` or `branch:`.
+  * `tag:v1.2.3`: Stay on that tag. `antidote update` skips it.
+  * `tag:*`: Follow the newest release. `antidote update` moves it forward.
+  * `tag:^1`: Follow the newest 1.x release. `^1.2` also sets a minimum; `^0.2` means 0.2.x.
 
 Lines can also start with a directive. A directive occupies the first word of a line, is not a bundle itself, and affects the lines that follow it.
 
@@ -177,6 +182,14 @@ antidote bundle zsh-users/zsh-autosuggestions pin:4f8a1c2b9e7d3a6f5c0b8e2d7a9f4c
 ----
 # pin a plugin to a specific commit SHA
 antidote bundle zsh-users/zsh-syntax-highlighting pin:4f8a1c2b9e7d3a6f5c0b8e2d7a9f4c1b6e3d8a52
+----
+
+Using the *tag:* annotation:
+
+----
+antidote bundle zsh-users/zsh-autosuggestions tag:v0.7.1  # stay on v0.7.1
+antidote bundle zsh-users/zsh-autosuggestions tag:*       # follow the newest release
+antidote bundle zsh-users/zsh-autosuggestions tag:^0.7    # follow 0.7.x releases
 ----
 
 Using the *conditional:* annotation:

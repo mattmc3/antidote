@@ -125,7 +125,9 @@ gitq() { command "$_ANTIDOTE_GIT_CMD" "$@" 2>/dev/null; }
 gitsay() { gits "$@" || return $?; [[ -z "$REPLY" ]] || say "$REPLY" }
 
 # Having all the git usage in one place helps me easily see at a glance what all we run.
+git_asof_sha()          { gitq -C "$1" rev-list -1 --before="$2" "$3" }
 git_checkout_detach()   { gits -C "$1" checkout --quiet --detach "$2"; }
+git_commit_sha()        { gitq -C "$1" rev-parse --verify --quiet "${2}^{commit}" }
 git_clone()             { local d=$1; shift; gits clone --depth 1 --no-local --quiet --recurse-submodules --shallow-submodules "$@" "$d"; }
 git_config_get()        { gitsay -C "$1" config --get "$2" 2>/dev/null; }
 git_config_set()        { gits -C "$1" config "$2" "$3"; }
@@ -145,12 +147,128 @@ git_submodule_update()  { gits -C "$1" submodule --quiet update --init --recursi
 git_url()               { gitsay -C "$1" config remote.origin.url; }
 git_checkout_pin() {
   local dir="$1" sha="$2" bname="$3"
-  if ! git_checkout_detach "$dir" "$sha" 2>/dev/null; then
-    if ! git_fetch "$dir" --depth 1 origin "$sha" 2>/dev/null \
-      || ! git_checkout_detach "$dir" "$sha"; then
-      warn "antidote: error: pin commit '$sha' not found for $bname"
-      return 1
-    fi
+  local -a fetch_args=(--depth 1 origin "$sha")
+  git_checkout_detach "$dir" "$sha" 2>/dev/null && return 0
+  # A remote only answers full IDs, so an abbreviation resolves against the
+  # fetched history instead: commits only, no file contents (tree:0).
+  if [[ "$sha" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
+    fetch_args=(--filter=tree:0 origin)
+    git_is_shallow "$dir" && fetch_args=(--unshallow $fetch_args)
+  fi
+  if ! git_fetch "$dir" $fetch_args 2>/dev/null \
+    || ! git_checkout_detach "$dir" "$sha" 2>/dev/null; then
+    warn "antidote: error: pin commit '$sha' not found for $bname"
+    return 1
+  fi
+}
+
+### Stop with advice when git is older than antidote supports.
+#
+# 2.29 is the first git with SHA-256 repos; 2.20 added the tree:0 filter that
+# abbreviated pins fetch with. Checked only before a clone or fetch.
+#
+git_check_version() {
+  (( _antidote_git_ok )) && return 0
+  local v=${${(s: :)"$(command "$_ANTIDOTE_GIT_CMD" --version 2>/dev/null)"}[3]}
+  v=${(M)v##[0-9.]#}
+  v=${v%.}
+  autoload -Uz is-at-least
+  if [[ -n "$v" ]] && is-at-least 2.29 "$v"; then
+    typeset -gi _antidote_git_ok=1
+    return 0
+  fi
+  warn "antidote: error: this antidote needs git 2.29 or newer, found ${v:-an unknown version}"
+  warn "antidote: upgrade git, or stay on antidote 2.3: git -C ${${(%):-%x}:a:h} checkout v2.3.0"
+  return 1
+}
+
+### Read a clone's antidote.pin and antidote.tag with one git call.
+# Sets reply=(pin tag); either can be empty.
+bundle_git_marks() {
+  local line pin= tag=
+  for line in ${(f)"$(gitq -C "$1" config --get-regexp '^antidote\.(pin|tag)$')"}; do
+    case ${line%% *} in
+      antidote.pin) pin=${line#* } ;;
+      antidote.tag) tag=${line#* } ;;
+    esac
+  done
+  typeset -ga reply=("$pin" "$tag")
+}
+
+### Turn a tag: value into a tag name in REPLY.
+#
+# A range (`*`, `^...`) resolves to the highest matching tag; anything else is
+# the tag name itself. Git bans `*` and `^` in ref names, so the two can't clash.
+#
+tag_pick() {
+  if [[ "$2" == ('*'|'^'*) ]]; then
+    tag_resolve "$@"
+  else
+    typeset -g REPLY=$2
+  fi
+}
+
+### Parse a tag: range into reply=(locked N M P).
+#
+# `*` locks nothing. A caret locks up to and including its first non-zero
+# part, or every given part when all are zero, so ^1.2 is 1.x and ^0.2 is 0.2.x.
+#
+tag_range_parse() {
+  local range=$1 i
+  local -a parts
+  if [[ "$range" == '*' ]]; then
+    typeset -ga reply=(0 0 0 0)
+    return 0
+  fi
+  [[ "$range" == '^'<->(.<->(.<->|)|) ]] || return 1
+  parts=(${(s:.:)${range[2,-1]}})
+  for (( i = 1; i <= $#parts; i++ )); do
+    (( parts[i] != 0 )) && break
+  done
+  (( i > $#parts )) && i=$#parts
+  typeset -ga reply=($i $parts[1] ${parts[2]:-0} ${parts[3]:-0})
+}
+
+### Resolve a tag: range to the highest stable version tag at a remote.
+#
+# usage: tag_resolve <url> <range> <bname>
+# Sets REPLY to the tag. Pre-releases and non-version tags are skipped, and
+# versions compare numerically, never by tag date. Returns 1 when nothing
+# matches and 2 when the tags could not be listed.
+#
+tag_resolve() {
+  local url=$1 range=$2 bname=$3 ref tag v key floor best= refs found=0
+  local -a parts
+  tag_range_parse "$range" || return 1
+  # Each part zero-padded to 10 digits, so versions compare as strings.
+  local -i locked=$reply[1]
+  floor=${(l:10::0:)reply[2]}${(l:10::0:)reply[3]}${(l:10::0:)reply[4]}
+  if ! refs=$(gitq ls-remote --tags --refs "$url"); then
+    warn "antidote: error: could not list tags for $bname"
+    return 2
+  fi
+  typeset -g REPLY=
+  for ref in ${(f)refs}; do
+    tag=${ref##*refs/tags/}
+    v=${tag#v}
+    [[ "$v" == <->(.<->(.<->|)|) ]] || continue
+    found=1
+    parts=(${(s:.:)v})
+    key=${(l:10::0:)parts[1]}${(l:10::0:)${parts[2]:-0}}${(l:10::0:)${parts[3]:-0}}
+    # The range's locked parts must match, and the version must reach its floor.
+    [[ $key == ${floor[1,locked*10]}* ]] || continue
+    [[ $key < $floor ]] && continue
+    # Highest wins; on a tie the v-prefixed spelling, so the pick is stable.
+    [[ $key > $best || ( $key == $best && $tag == v* ) ]] || continue
+    best=$key
+    typeset -g REPLY=$tag
+  done
+  if (( ! found )); then
+    warn "antidote: error: $bname has no version tags; use pin:<sha> or min-age instead"
+    return 1
+  elif [[ -z "$REPLY" ]]; then
+    warn "antidote: error: no version tag matching '$range' for $bname"
+    return 1
   fi
 }
 
@@ -270,6 +388,7 @@ bulk_clone() {
     row=(__bundle__ "${(q)bundle}" kind clone)
     [[ -n "${_parsed_bundles[$i,branch]}" ]] && row+=(branch "${(q)_parsed_bundles[$i,branch]}")
     [[ -n "${_parsed_bundles[$i,pin]}" ]] && row+=(pin "${(q)_parsed_bundles[$i,pin]}")
+    [[ -n "${_parsed_bundles[$i,tag]}" ]] && row+=(tag "${(q)_parsed_bundles[$i,tag]}")
     script+=("zsh_script ${(j: :)row} &")
   done
 
@@ -421,7 +540,18 @@ check_pin_branch_conflicts() {
   local key bdir bval bprev
   [[ -n "${bundle[__dir__]}" && "$btype" != using_subplugin && -z "${bundle[__error__]}" ]] || return 0
   bdir="${bundle[__dir__]}"
-  for key in pin branch; do
+  # tag: picks the commit itself, so pin: or branch: alongside it conflicts.
+  if [[ -n "${bundle[tag]}" ]]; then
+    for key in pin branch; do
+      [[ -n "${bundle[$key]}" ]] || continue
+      _parsed_bundles[$n,__error__]="tag: cannot be combined with ${key}: for '${bundle[__bundle__]}'"
+      _parsed_bundles[$n,__severity__]="critical"
+      _parsed_bundles[__has_critical__]=1
+      _parsed_bundles[__has_errors__]=1
+      return 0
+    done
+  fi
+  for key in pin branch tag; do
     bval="${bundle[$key]}" bprev="${seen_bundle_vals[${bdir}:${key}]}"
     if [[ -n "${seen_bundles[$bdir]}" ]]; then
       if [[ -n "$bval" && -z "$bprev" ]] || [[ -z "$bval" && -n "$bprev" ]]; then
@@ -683,10 +813,10 @@ usage() {
 # Terminals shipping their own terminfo entry can be missing from the
 # system database, but those set COLORTERM.
 supports_color() {
-  local force=${FORCE_COLOR:-$CLICOLOR_FORCE}
+  local fd=${1:-1} force=${FORCE_COLOR:-$CLICOLOR_FORCE}
   [[ -n "$NO_COLOR" ]] && return 1
   [[ -n "$force" ]] && { is_true "$force"; return }
-  is_true "${CLICOLOR-1}" && [[ "$_ANTIDOTE_IS_TTY" == true ]] || return 1
+  is_true "${CLICOLOR-1}" && { [[ -t $fd ]] || [[ "$_ANTIDOTE_IS_TTY" == true ]] } || return 1
   zmodload -F zsh/terminfo p:terminfo 2>/dev/null
   (( ${terminfo[colors]:-0} >= 8 )) ||
     [[ "$COLORTERM" == (truecolor|24bit) || "$TERM" == (*color*|*rxvt*) ]]
@@ -1087,7 +1217,9 @@ bundle_sync_pins() {
 
     bname=${_parsed_bundles[$i,__name__]}
     current_pin=$(git_config_get "$bundle_path" antidote.pin)
-    if [[ "$current_pin" != "$pin" ]] || [[ "$(git_sha "$bundle_path")" != "$pin" ]]; then
+    # Prefix match, so an abbreviated pin already in place is left alone.
+    if [[ "$current_pin" != "$pin" ]] || [[ "$(git_sha "$bundle_path")" != $pin* ]]; then
+      git_check_version || return 1
       if ! git_checkout_pin "$bundle_path" "$pin" "$bname"; then
         return 1
       fi
@@ -1230,13 +1362,13 @@ bundle_scripter_parallel() {
   fi
 }
 
-### Clone a repo bundle if missing, and sync removed pins.
+### Clone a repo bundle if missing, and sync removed pins and tag: values.
 #
 # Reads zsh_script's locals (btype, bundle, bundle_str, bundle_path,
-# bname, pin, branch, min_age) via dynamic scoping.
+# bname, pin, tag_spec, branch, min_age) via dynamic scoping.
 #
 zsh_script_clone() {
-  local giturl unpin_branch
+  local giturl unpin_branch cur_pin= cur_tag= tagname
   local -a branch_flag
 
   [[ "$btype" == (repo|url|ssh_url) ]] || return 0
@@ -1246,12 +1378,39 @@ zsh_script_clone() {
     clone_dir_prune "$bundle_path"
   fi
 
+  giturl=${bundle[__url__]:-}
+  [[ -z "$giturl" ]] && { tourl $bundle_str; giturl=$REPLY }
+
+  if [[ -e "$bundle_path" ]]; then
+    bundle_git_marks "$bundle_path"
+    cur_pin=$reply[1] cur_tag=$reply[2]
+  fi
+
+  # A tag: clone holds a single tag, so dropping tag: clones fresh on the
+  # default branch below, and a changed tag: fetches the new tag.
+  if [[ -e "$bundle_path" ]]; then
+    if [[ -z "$tag_spec" && -n "$cur_tag" ]]; then
+      del "$bundle_path"
+      cur_pin=
+    elif [[ -n "$tag_spec" && "$tag_spec" != "$cur_tag" ]]; then
+      git_check_version || return 1
+      tag_pick "$giturl" "$tag_spec" "$bname" || return 1
+      # Kept apart from REPLY, which every git call below overwrites.
+      tagname=$REPLY
+      git_fetch "$bundle_path" --depth 1 origin tag "$tagname" || return 1
+      git_checkout_detach "$bundle_path" "refs/tags/$tagname" || return 1
+      git_config_set "$bundle_path" antidote.tag "$tag_spec"
+    fi
+  fi
+
   # handle cloning repo bundles
   if [[ ! -e "$bundle_path" ]]; then
-    giturl=${bundle[__url__]:-}
-    [[ -z "$giturl" ]] && { tourl $bundle_str; giturl=$REPLY }
     warn "# antidote cloning $bname..."
-    if [[ -n "$pin" ]]; then
+    if [[ -n "$tag_spec" ]]; then
+      tag_pick "$giturl" "$tag_spec" "$bname" || return 1
+      git_clone $bundle_path -b "$REPLY" $giturl || { clone_dir_prune $bundle_path; return 1 }
+      git_config_set "$bundle_path" antidote.tag "$tag_spec"
+    elif [[ -n "$pin" ]]; then
       git_clone $bundle_path $giturl || { clone_dir_prune $bundle_path; return 1 }
       if ! git_checkout_pin "$bundle_path" "$pin" "$bname"; then
         del "$bundle_path"
@@ -1280,7 +1439,7 @@ zsh_script_clone() {
   # Pin removed - clear config and return to branch so update can pull.
   # Runs here (in parallel) rather than bundle_sync_pins to avoid sequential git calls.
   if [[ -e "$bundle_path" ]] && [[ -z "$pin" ]]; then
-    if [[ -n "$(git_config_get "$bundle_path" antidote.pin)" ]]; then
+    if [[ -n "$cur_pin" ]]; then
       git_config_unset "$bundle_path" antidote.pin
       unpin_branch="$branch"
       if [[ -z "$unpin_branch" ]]; then
@@ -1412,7 +1571,7 @@ zsh_script_render() {
 #
 zsh_script() {
   local bundle_str bname bundle_path btype min_age
-  local kind subpath branch pin cond autoload_path pre post fpath_rule skip_load_defer
+  local kind subpath branch pin tag_spec cond autoload_path pre post fpath_rule skip_load_defer
   local -A bundle
 
   # Reconstruct assoc array from flat key-value arg list
@@ -1429,6 +1588,7 @@ zsh_script() {
   subpath=${bundle[path]:-}
   branch=${bundle[branch]:-}
   pin=${bundle[pin]:-}
+  tag_spec=${bundle[tag]:-}
   cond=${bundle[conditional]:-}
   autoload_path=${bundle[autoload]:-}
   pre=${bundle[pre]:-}
@@ -1480,8 +1640,18 @@ zsh_script() {
     bundle_path=$bundle_str
   fi
   if [[ -n "$pin" ]] && [[ "$btype" == (repo|url|ssh_url) ]]; then
-    if (( $#pin != 40 )) || [[ "$pin" != [0-9a-f](#c40) ]]; then
-      warn "antidote: error: pin requires a full 40-character commit SHA, got '$pin'"
+    # Full SHA-1 (40) or SHA-256 (64) IDs, or an abbreviation as short as git's own.
+    if [[ "$pin" != [0-9a-f](#c7,64) ]]; then
+      warn "antidote: error: pin requires a commit SHA of 7 to 64 hex characters, got '$pin'"
+      return 1
+    fi
+  fi
+  if [[ -n "$tag_spec" ]] && [[ "$btype" == (repo|url|ssh_url) ]]; then
+    if [[ "$tag_spec" == ('*'|'^'*) ]] && ! tag_range_parse "$tag_spec"; then
+      warn "antidote: error: unsupported tag range '$tag_spec' for $bname; use *, ^N, ^N.M, or ^N.M.P"
+      return 1
+    elif [[ "$tag_spec" == *[[:space:]~:?\[\\]* ]]; then
+      warn "antidote: error: '$tag_spec' is not a tag name or range for $bname; use a tag name, *, ^N, ^N.M, or ^N.M.P"
       return 1
     fi
   fi
@@ -1498,7 +1668,7 @@ zsh_script() {
 # usage: antidote bundle [-h|--help] <bundle>...
 #
 antidote_bundle() {
-  local o_help bundle_output err=0 i
+  local o_help bundle_output err=0 i need_clone=0
   local -a zcompile_script
 
   # Ensure all stderr from this function starts with '#' so redirected bundle
@@ -1530,6 +1700,15 @@ antidote_bundle() {
   # Bail on critical errors (conflicting/inconsistent pins or branches).
   bundle_check_critical || return 1
 
+  # Only a clone needs git here. Checked before clone jobs fork, so they inherit it.
+  for (( i = 1; i <= _parsed_bundles[__count__]; i++ )); do
+    [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+    [[ -e "${_parsed_bundles[$i,__dir__]}" ]] && continue
+    git_check_version || return 1
+    need_clone=1
+    break
+  done
+
   # output static file compilation
   # 'filecode' means zsh loaded a fresh zwc of its own version, so skip work.
   zcompile_script=(
@@ -1541,10 +1720,8 @@ antidote_bundle() {
     '  builtin zcompile ${staticfile}'
     '}'
   )
-  # Clone all missing repos in parallel, sync pins, zcompile
-  if (( _parsed_bundles[__count__] > 1 )); then
-    source <(bulk_clone)
-  fi
+  # Clone missing repos before the zcompile pass, so new bundles get compiled.
+  (( need_clone )) && source <(bulk_clone)
   (( _parsed_bundles[__has_pins__] )) && { bundle_sync_pins || return 1 }
   bundle_zcompile_pass
 
@@ -1582,8 +1759,9 @@ antidote_bundle() {
 #
 # usage: antidote install [-h|--help] [-k|--kind <kind>] [-p|--path <path>]
 #                         [-c|--conditional <func>] [-b|--branch <branch>]
-#                         [--pre <func>] [--post <func>]
-#                         [-a|--autoload <path>] <bundle> [<bundlefile>]
+#                         [--pre <func>] [--post <func>] [--pin <sha>]
+#                         [-t|--tag <tag>] [-a|--autoload <path>]
+#                         <bundle> [<bundlefile>]
 #
 antidote_install() {
   local arg bundle bundlefile bundledir bundlestr
@@ -1597,6 +1775,7 @@ antidote_install() {
     '-h' help
     '-k' kind
     '-p' path
+    '-t' tag
   )
   annotations=()
 
@@ -1609,7 +1788,7 @@ antidote_install() {
       ;;
       --)   shift; break  ;;
       --*)
-        [[ "${arg#--}" == (autoload|branch|conditional|kind|path|pin|post|pre) ]] ||
+        [[ "${arg#--}" == (autoload|branch|conditional|kind|path|pin|post|pre|tag) ]] ||
           die "antidote: error: unknown flag '$arg', try --help"
         annotations+=( "${arg#--}:$2" ); shift
       ;;
@@ -1735,20 +1914,80 @@ antidote_purge() {
   fi
 }
 
+### Write one bundle's update report to its tmpfile, and recompile it.
+#
+# usage: update_report <changed:0|1> <old-label> <new-label>
+# Reads update_one_bundle's locals (bundledir, repo, oldsha, newsha, tmpfile)
+# and o_dry_run. The commit list only applies when oldsha/newsha are set.
+#
+update_report() {
+  {
+    if (( $1 )); then
+      if (( $#o_dry_run )); then
+        say "${fg[yellow]}antidote:${reset_color} update available: $repo ${fg[green]}$2${reset_color} -> ${fg[green]}$3${reset_color}"
+      else
+        say "${fg[green]}antidote:${reset_color} updated: $repo ${fg[green]}$2${reset_color} -> ${fg[green]}$3${reset_color}"
+      fi
+      [[ -n "$oldsha" ]] && git_log_oneline "$bundledir" "$oldsha" "$newsha"
+    fi
+    # update deleted every .zwc up front, so recompile even an unchanged bundle
+    if ! (( $#o_dry_run )) && zstyle -t ":antidote:bundle:$repo" zcompile; then
+      bundle_zcompile $bundledir
+    fi
+  } > "$tmpfile" 2>&1
+}
+
+### Move a tag: range bundle to the highest tag its range allows.
+#
+# Reads update_one_bundle's locals (bundledir, repo, tag_range, tmpfile,
+# statusfile) and o_dry_run via dynamic scoping. A range nothing matches any
+# more leaves the clone in place; only a failed tag listing is a failure.
+#
+update_tag_bundle() {
+  local url oldtag newtag rc=0 changed=0
+  url=$(git_url "$bundledir")
+  tag_resolve "$url" "$tag_range" "$repo" 2>/dev/null
+  case $? in
+    0) newtag=$REPLY ;;
+    1)
+      warn "antidote: no version tag matching '$tag_range' for $repo, leaving it where it is"
+      print -r -- 0 > "$statusfile"
+      return 0
+      ;;
+    *)
+      warn "antidote: error: could not list tags for $repo"
+      print -r -- 1 > "$statusfile"
+      return 1
+      ;;
+  esac
+  oldtag=$(gitq -C "$bundledir" describe --tags --exact-match HEAD)
+  [[ "$newtag" != "$oldtag" ]] && changed=1
+  if (( changed )) && ! (( $#o_dry_run )); then
+    git_fetch "$bundledir" --depth 1 origin tag "$newtag" &&
+      git_checkout_detach "$bundledir" "refs/tags/$newtag" || rc=1
+  fi
+  (( rc == 0 )) && update_report $changed "${oldtag:-HEAD}" "$newtag"
+  print -r -- $rc > "$statusfile"
+}
+
 ### Fetch/pull one bundle and write its report to a tmpfile.
 #
-# usage: update_one_bundle <bundledir> <repo> <slot>
+# usage: update_one_bundle <bundledir> <repo> <slot> [<tag-range>]
 # Run in the background by antidote_update; reads its locals (tmpdir,
 # o_dry_run, _C_* colors) via dynamic scoping. <slot> is a unique index so
 # repos that share a short name never overwrite each other's files.
 # Always writes the worker exit status to a .status file for aggregation.
 #
 update_one_bundle() {
-  local bundledir="$1" repo="$2" slot="$3"
-  local tmpfile statusfile oldsha newsha min_age min_age_sha upstream_ref rc=0
+  local bundledir="$1" repo="$2" slot="$3" tag_range="${4:-}"
+  local tmpfile statusfile oldsha newsha min_age min_age_sha upstream_ref rc=0 changed=0
 
   tmpfile="${tmpdir}/${slot}.output"
   statusfile="${tmpdir}/${slot}.status"
+  if [[ -n "$tag_range" ]]; then
+    update_tag_bundle
+    return
+  fi
   oldsha=$(git_sha "$bundledir")
 
   min_age_days "$repo" || rc=1
@@ -1818,25 +2057,9 @@ update_one_bundle() {
     fi
   fi
 
-  # Capture all report output to temporary file
   if (( rc == 0 )); then
-    {
-      if [[ $oldsha != $newsha ]]; then
-        if (( $#o_dry_run )); then
-          say "${fg[yellow]}antidote:${reset_color} update available: $repo ${fg[green]}${oldsha[1,7]}${reset_color} -> ${fg[green]}${newsha[1,7]}${reset_color}"
-        else
-          say "${fg[green]}antidote:${reset_color} updated: $repo ${fg[green]}${oldsha[1,7]}${reset_color} -> ${fg[green]}${newsha[1,7]}${reset_color}"
-        fi
-        git_log_oneline "$bundledir" "$oldsha" "$newsha"
-      fi
-
-      # recompile bundles
-      if ! (( $#o_dry_run )); then
-        if zstyle -t ":antidote:bundle:$repo" zcompile; then
-          bundle_zcompile $bundledir
-        fi
-      fi
-    } > "$tmpfile" 2>&1
+    [[ $oldsha != $newsha ]] && changed=1
+    update_report $changed "${oldsha[1,7]}" "${newsha[1,7]}"
   fi
 
   # The .status file is the only failure signal the parent reads; bare
@@ -1851,7 +2074,7 @@ update_one_bundle() {
 antidote_update() {
   setup_color
   local o_help o_dry_run
-  local tmpfile tmpdir bundledir url repo pin_ref
+  local tmpfile tmpdir bundledir url repo pin_ref tag_spec
   local line loadable_check_path slot report_repo statusfile
   local -a worker_repos failed_repos
 
@@ -1881,6 +2104,8 @@ antidote_update() {
     [[ -d "$ANTIDOTE_HOME/.dynamic" ]] && del "$ANTIDOTE_HOME/.dynamic"
   fi
 
+  git_check_version || return 1
+
   # Setup temporary directory
   tmpdir=$(maketmp -d -s update)
 
@@ -1895,16 +2120,20 @@ antidote_update() {
     url=$(git_url "$bundledir")
     short_repo_name "$url"; repo=$REPLY
 
-    # Skip pinned bundles
-    pin_ref=$(git_config_get "$bundledir" antidote.pin)
+    # Pinned bundles and exact tags are skipped; a tag: range follows tags.
+    bundle_git_marks "$bundledir"
+    pin_ref=$reply[1] tag_spec=$reply[2]
     if [[ -n "$pin_ref" ]]; then
       say "${fg[blue]}antidote:${reset_color} skipping update for pinned bundle: $repo (at ${fg[green]}${pin_ref[1,7]}...${reset_color})"
+      continue
+    elif [[ -n "$tag_spec" && "$tag_spec" != ('*'|'^'*) ]]; then
+      say "${fg[blue]}antidote:${reset_color} skipping update for tagged bundle: $repo (at ${fg[green]}${tag_spec}${reset_color})"
       continue
     fi
 
     say "${fg[blue]}antidote:${reset_color} checking for updates: $repo"
     worker_repos+=("$repo")
-    update_one_bundle "$bundledir" "$repo" $#worker_repos &
+    update_one_bundle "$bundledir" "$repo" $#worker_repos "$tag_spec" &
   done
 
   say "Waiting for bundle updates to complete..."
@@ -1913,7 +2142,7 @@ antidote_update() {
 
   # Display each worker's report and aggregate its exit status. Iterate by
   # slot so the repo name is known even when reports collide by short name.
-  for slot in {1..$#worker_repos}; do
+  for (( slot = 1; slot <= $#worker_repos; slot++ )); do
     tmpfile="$tmpdir/$slot.output"
     report_repo=$worker_repos[$slot]
 
@@ -2001,7 +2230,7 @@ antidote_list() {
     die "antidote: error: unexpected $1, try --help"
   fi
 
-  local bundledir url repo sha pin_ref jurl jrepo jpath
+  local bundledir url repo sha pin_ref tag_spec tag_ref extra jurl jrepo jpath
   local -a output=()
   local -a bundles=()
 
@@ -2017,30 +2246,39 @@ antidote_list() {
     url=$(git_url "$bundledir") || continue
     short_repo_name "$url"; repo=$REPLY
 
-    if (( $#o_jsonl )); then
+    if (( $#o_jsonl || $#o_long )); then
       sha=$(git_sha "$bundledir")
-      pin_ref=$(git_config_get "$bundledir" antidote.pin)
+      bundle_git_marks "$bundledir"
+      pin_ref=$reply[1] tag_spec=$reply[2] tag_ref=
+      [[ -n "$tag_spec" ]] && tag_ref=$(gitq -C "$bundledir" describe --tags --exact-match HEAD)
+    fi
+    if (( $#o_jsonl )); then
       json_escape "$url";       jurl=$REPLY
       json_escape "$repo";      jrepo=$REPLY
       json_escape "$bundledir"; jpath=$REPLY
+      extra=
       if [[ -n "$pin_ref" ]]; then
-        json_escape "$pin_ref"
-        printf '{"url":"%s","repo":"%s","path":"%s","sha":"%s","pin":"%s"}\n' \
-          "$jurl" "$jrepo" "$jpath" "$sha" "$REPLY"
-      else
-        printf '{"url":"%s","repo":"%s","path":"%s","sha":"%s"}\n' \
-          "$jurl" "$jrepo" "$jpath" "$sha"
+        json_escape "$pin_ref"; extra+=",\"pin\":\"$REPLY\""
       fi
+      if [[ -n "$tag_spec" ]]; then
+        json_escape "$tag_spec"; extra+=",\"tag\":\"$REPLY\""
+        json_escape "$tag_ref"; extra+=",\"tag_ref\":\"$REPLY\""
+      fi
+      printf '{"url":"%s","repo":"%s","path":"%s","sha":"%s"%s}\n' \
+        "$jurl" "$jrepo" "$jpath" "$sha" "$extra"
       continue
     elif (( $#o_long )); then
-      sha=$(git_sha "$bundledir")
-      pin_ref=$(git_config_get "$bundledir" antidote.pin)
       printf 'Repo:   %s\n' "$repo"
       print_path "$bundledir"; printf 'Path:   %s\n' "$REPLY"
       printf 'URL:    %s\n' "$url"
       printf 'SHA:    %s\n' "$sha"
       if [[ -n "$pin_ref" ]]; then
         printf 'Pinned: %s\n' "$pin_ref"
+      fi
+      if [[ "$tag_spec" == ('*'|'^'*) ]]; then
+        printf 'Tag:    %s (%s)\n' "$tag_spec" "${tag_ref:-untagged}"
+      elif [[ -n "$tag_spec" ]]; then
+        printf 'Tag:    %s\n' "$tag_spec"
       fi
       print
       continue
@@ -2082,6 +2320,303 @@ antidote_path() {
 }
 
 ##### SNAPSHOTS
+
+### Reject a date that git would silently read as "now".
+#
+# usage: pin_validate_asof <dir> <date>
+# Git's approxidate never fails: an unparseable string quietly becomes the
+# current time, which would pin everything at its newest commit.
+#
+pin_validate_asof() {
+  local dir="$1" asof="$2" probe nowval
+  # An epoch or an explicit "now" is unambiguous, so take it as given.
+  [[ "$asof" == (now|today|@<->) ]] && return 0
+  probe=$(gitq -C "$dir" rev-parse --since="$asof")
+  nowval=$(gitq -C "$dir" rev-parse --since=now)
+  probe=${probe#--max-age=} nowval=${nowval#--max-age=}
+  if [[ -z "$probe" || -z "$nowval" ]] || (( probe >= nowval - 2 )); then
+    warn "antidote: pin: '$asof' is not a date git understands"
+    return 1
+  fi
+}
+
+### Pick the ref a date lookup walks. Sets REPLY.
+#
+# usage: pin_asof_ref <dir> [<branch>]
+# Prefers the remote branch: a pinned clone sits detached, so walking HEAD
+# would hide every commit newer than the pin.
+#
+pin_asof_ref() {
+  local dir="$1" branch="$2" ref
+  if [[ -n "$branch" ]]; then
+    ref="origin/$branch"
+  else
+    ref=$(gitq -C "$dir" rev-parse --abbrev-ref origin/HEAD)
+  fi
+  if [[ -z "$ref" ]] || ! git_commit_sha "$dir" "$ref" >/dev/null; then
+    ref=HEAD
+  fi
+  typeset -g REPLY=$ref
+}
+
+### Resolve the SHA to pin a bundle at. Sets REPLY.
+#
+# usage: pin_resolve_sha <dir> <bundle-name> [<branch>] [<as-of>] [<tag>]
+# With <as-of>, the newest commit at or before that date; with <tag>, the
+# commit that tag: names; otherwise the commit the clone has checked out now.
+#
+pin_resolve_sha() {
+  local dir="$1" bname="$2" branch="$3" asof="$4" tag="$5" sha tagname
+  typeset -g REPLY=
+  if [[ ! -d "$dir" ]]; then
+    warn "antidote: pin: unable to clone $bname"
+    return 1
+  fi
+  if [[ -n "$asof" ]]; then
+    # Dates need history. Commits only, which is all a date lookup reads.
+    if git_is_shallow "$dir"; then
+      git_fetch "$dir" --filter=tree:0 --unshallow origin 2>/dev/null ||
+        git_unshallow_try "$dir"
+      if git_is_shallow "$dir"; then
+        warn "antidote: pin: unable to fetch the history of $bname, cannot resolve by date"
+        return 1
+      fi
+    fi
+    pin_asof_ref "$dir" "$branch"
+    sha=$(git_asof_sha "$dir" "$asof" "$REPLY")
+    if [[ -z "$sha" ]]; then
+      warn "antidote: pin: $bname has no commit at or before '$asof'"
+      return 1
+    fi
+  elif [[ -n "$tag" ]]; then
+    # The clone may still sit on an older tag or branch, so ask the tag.
+    tag_pick "$(git_url "$dir")" "$tag" "$bname" || return 1
+    tagname=$REPLY
+    sha=$(git_commit_sha "$dir" "refs/tags/$tagname")
+    if [[ -z "$sha" ]]; then
+      git_fetch "$dir" origin tag "$tagname" 2>/dev/null
+      sha=$(git_commit_sha "$dir" "refs/tags/$tagname")
+    fi
+    if [[ -z "$sha" ]]; then
+      warn "antidote: pin: unable to fetch tag $tagname for $bname"
+      return 1
+    fi
+  else
+    sha=$(git_sha "$dir")
+  fi
+  if [[ "$sha" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
+    warn "antidote: pin: $bname resolved to '$sha', which is not a commit SHA"
+    return 1
+  fi
+  typeset -g REPLY=$sha
+}
+
+### Set, replace, or remove the pin annotation on a bundle line. Sets REPLY.
+#
+# usage: pin_rewrite_line <line> [<sha>]
+# An empty <sha> removes the pin. Setting one also drops any tag:, which it
+# replaces. A trailing inline comment and carriage return stay put.
+#
+pin_rewrite_line() {
+  local line="$1" sha="$2" body tail cr=''
+  local -a match mbegin mend
+
+  if [[ "$line" == *$'\r' ]]; then
+    cr=$'\r'
+    line=${line%$'\r'}
+  fi
+
+  # Split off the first inline comment so an appended pin lands before it.
+  # The whitespace that introduced the comment stays with the comment.
+  body=${line%%[[:space:]]##\#*}
+  tail=${line#$body}
+
+  if [[ -n "$sha" && "$body" == (#b)(*[[:space:]])tag:[^[:space:]]#(*) ]]; then
+    body="${match[1]%%[[:space:]]##}${match[2]}"
+  fi
+  if [[ "$body" == (#b)(*[[:space:]])pin:[^[:space:]]#(*) ]]; then
+    if [[ -n "$sha" ]]; then
+      body="${match[1]}pin:${sha}${match[2]}"
+    else
+      body="${match[1]%%[[:space:]]##}${match[2]}"
+    fi
+  elif [[ -n "$sha" ]]; then
+    body+=" pin:${sha}"
+  fi
+
+  typeset -g REPLY="${body}${tail}${cr}"
+}
+
+### Pin bundles to a commit, or remove their pins, by rewriting bundle lines.
+#
+# usage: antidote pin [-h|--help] [-i|--in-place] [-f|--force] [-r|--remove]
+#                     [--as-of <date>] [--file <path>] [<bundle>...]
+# Reads bundle lines from arguments, stdin, --file, or the plugins file, and
+# writes them to stdout or, with -i, back to the source file.
+#
+antidote_pin() {
+  local o_help o_inplace o_force o_remove o_file o_asof
+  local input bundlefile bname dir pin branch asof sha bakfile tmpfile dtstmp target
+  local -i i count changed=0 failed=0 baknum=1
+  local -a lines
+  local -A shas pinned
+
+  # Messages go to stderr, since stdout is a plugins file. Each one is a '#'
+  # comment, so merged streams still parse, and colored for a terminal.
+  setup_color 2
+  exec 2> >(local line; while IFS= read -r line; do
+    [[ "$line" == '#'* ]] || line="# $line"
+    print -r -- "${fg[cyan]}${line}${reset_color}" >&2
+  done)
+
+  zparseopts ${ZPARSEOPTS} -- \
+    h=o_help    -help=h     \
+    i=o_inplace -in-place=i \
+    f=o_force   -force=f    \
+    r=o_remove  -remove=r   \
+    -file:=o_file           \
+    -as-of:=o_asof          ||
+    return 1
+  asof=${o_asof[2]:-}
+
+  if (( $#o_help )); then
+    usage
+    return
+  fi
+  if (( $#o_remove )) && { (( $#o_force )) || [[ -n "$asof" ]] }; then
+    die "antidote: pin: --remove cannot be combined with --force or --as-of"
+  fi
+
+  # Bundle arguments, else stdin, else the plugins file, so a bare
+  # `antidote pin` covers everything.
+  input=$(collect_input "$@")
+  if [[ -n "$input" ]]; then
+    (( $#o_file )) && die "antidote: pin: --file cannot be combined with bundle arguments or stdin"
+  else
+    bundlefile=${o_file[2]:-$_ANTIDOTE_BUNDLE_FILE}
+    [[ -r "$bundlefile" ]] || die "antidote: pin: cannot read '$bundlefile'"
+    input=$(<"$bundlefile")
+  fi
+
+  if (( $#o_inplace )); then
+    [[ -n "$bundlefile" ]] || die "antidote: pin: -i needs a file to write back to, not bundle arguments or stdin"
+    [[ -f "$bundlefile" ]] || die "antidote: pin: -i requires a regular file, got '$bundlefile'"
+  elif [[ -n "$bundlefile" && -e /dev/fd/1 && "$bundlefile" -ef /dev/fd/1 ]]; then
+    die "antidote: pin: refusing to read and write the same file, use -i"
+  fi
+
+  lines=("${(@f)input}")
+  bundle_parser <<<"$input"
+  bundle_check_critical || return 1
+  if (( _parsed_bundles[__has_errors__] )); then
+    for (( i = 1; i <= _parsed_bundles[__count__]; i++ )); do
+      [[ -n "${_parsed_bundles[$i,__error__]}" ]] || continue
+      warn "antidote: pin: line ${_parsed_bundles[$i,__lineno__]}: ${_parsed_bundles[$i,__error__]}"
+    done
+    die "antidote: pin: refusing to rewrite input that does not parse"
+  fi
+
+  count=${_parsed_bundles[__count__]:-0}
+  # pin: only holds SHAs, so catch a tag or branch name before cloning anything.
+  for (( i = 1; i <= count; i++ )); do
+    pin=${_parsed_bundles[$i,pin]:-}
+    [[ -z "$pin" || "$pin" == [0-9a-f](#c7,64) ]] && continue
+    die "antidote: pin: 'pin:$pin' is not a commit SHA; for a tag, use 'tag:$pin'"
+  done
+
+  if (( $#o_remove )); then
+    for (( i = 1; i <= count; i++ )); do
+      [[ -n "${_parsed_bundles[$i,pin]}" ]] || continue
+      pin_rewrite_line "${lines[${_parsed_bundles[$i,__lineno__]}]}"
+      lines[${_parsed_bundles[$i,__lineno__]}]=$REPLY
+      (( changed++ ))
+    done
+  else
+    # A pin has to come from somewhere, so clone what is missing.
+    for (( i = 1; i <= count; i++ )); do
+      [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+      [[ -e "${_parsed_bundles[$i,__dir__]}" ]] && continue
+      git_check_version || return 1
+      # Deepen in the foreground: a background deepen holds shallow.lock and
+      # races the unshallow below.
+      _ANTIDOTE_GIT_BG_DEEPEN=false source <(bulk_clone) >/dev/null
+      break
+    done
+
+    # The date is the same for every bundle, so validate it once.
+    if [[ -n "$asof" ]]; then
+      for (( i = 1; i <= count; i++ )); do
+        [[ -d "${_parsed_bundles[$i,__dir__]}" ]] || continue
+        pin_validate_asof "${_parsed_bundles[$i,__dir__]}" "$asof" || return 1
+        break
+      done
+    fi
+
+    for (( i = 1; i <= count; i++ )); do
+      [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+      pin=${_parsed_bundles[$i,pin]:-}
+      dir=${_parsed_bundles[$i,__dir__]}
+      # An existing pin only moves under --force.
+      [[ -n "$pin" ]] && ! (( $#o_force )) && continue
+
+      if [[ -n "${shas[$dir]}" ]]; then
+        sha=${shas[$dir]}
+      elif pin_resolve_sha "$dir" "${_parsed_bundles[$i,__name__]}" \
+          "${_parsed_bundles[$i,branch]:-}" "$asof" "${_parsed_bundles[$i,tag]:-}"; then
+        sha=$REPLY
+        shas[$dir]=$sha
+        pinned[$dir]=${_parsed_bundles[$i,__name__]}
+      else
+        (( failed++ ))
+        continue
+      fi
+
+      [[ "$sha" == "$pin" && -z "${_parsed_bundles[$i,tag]}" ]] && continue
+      pin_rewrite_line "${lines[${_parsed_bundles[$i,__lineno__]}]}" "$sha"
+      lines[${_parsed_bundles[$i,__lineno__]}]=$REPLY
+      (( changed++ ))
+    done
+  fi
+
+  # A partial file looks pinned, which is worse than an error.
+  if (( failed )); then
+    die "antidote: pin: $failed bundle(s) could not be resolved, nothing written"
+  fi
+
+  # Update skips pinned bundles, so pin time is their last chance at history.
+  for dir bname in ${(kv)pinned}; do
+    git_is_shallow "$dir" || continue
+    zstyle -t ":antidote:bundle:$bname" shallow && continue
+    git_unshallow_try "$dir"
+  done
+
+  if (( $#o_inplace )); then
+    # An unchanged rewrite would still cost a backup of an identical file.
+    if (( changed == 0 )); then
+      warn "antidote: pin: nothing to do in '$bundlefile'"
+      return 0
+    fi
+    dtstmp=$(date -u '+%Y%m%d_%H%M%S')
+    # Rename onto the symlink's target, so a dotfiles link stays a link.
+    target=${bundlefile:A}
+    tmpfile="${target}.${dtstmp}.$$"
+    bakfile="${bundlefile:r}.${dtstmp}.bak"
+    # Second-granularity stamps, so never clobber an earlier backup.
+    while [[ -e "$bakfile" ]]; do
+      (( baknum++ ))
+      bakfile="${bundlefile:r}.${dtstmp}-${baknum}.bak"
+    done
+    printf '%s\n' "${lines[@]}" >| "$tmpfile" || die "antidote: pin: unable to write '$tmpfile'"
+    command cp -p "$target" "$bakfile" || die "antidote: pin: unable to back up '$bundlefile'"
+    command mv -f "$tmpfile" "$target" || die "antidote: pin: unable to replace '$bundlefile'"
+    warn "antidote: pin: rewrote $changed bundle(s) in '$bundlefile'"
+    warn "antidote: pin: backup saved to '$bakfile'"
+    warn "antidote: pin: run 'antidote bundle' to apply"
+  else
+    printf '%s\n' "${lines[@]}"
+  fi
+  return 0
+}
 
 ### Save, restore, or list snapshots of cloned bundle state.
 #
@@ -2161,7 +2696,7 @@ snapshot_prune() {
 #
 setup_color() {
   typeset -g _ANTIDOTE_COLOR=''
-  if supports_color; then
+  if supports_color "$@"; then
     typeset -g _ANTIDOTE_COLOR=true
     autoload -Uz colors && colors
   else
@@ -2280,6 +2815,7 @@ snapshot_restore() {
     die "antidote: snapshot: file not found '$snapshot_file'"
   fi
 
+  git_check_version || return 1
   say "Restoring from snapshot: $snapshot_file"
   while IFS= read -r line; do
     [[ "$line" == \#* || -z "$line" ]] && continue
@@ -2424,7 +2960,7 @@ antidote() {
 # Initialize antidote global variables from zstyles and environment.
 {
   typeset -g ANTIDOTE_ZSH="${0:a}"
-  typeset -g _ANTIDOTE_VERSION="2.3.0"
+  typeset -g _ANTIDOTE_VERSION="2.4.0"
   typeset -g ANTIDOTE_TMPDIR=${ANTIDOTE_TMPDIR:-$TMPDIR}
 
   typeset -g _ANTIDOTE_GIT_SITE _ANTIDOTE_GIT_PROTOCOL _ANTIDOTE_GIT_CMD _ANTIDOTE_FZF_CMD _ANTIDOTE_PATH_STYLE
@@ -2510,6 +3046,7 @@ commands:
   list      List cloned bundles
   path      Print the path of a cloned bundle
   snapshot  Save, restore, or list bundle snapshots
+  pin       Pin bundles to a commit
   init      Initialize the shell for dynamic bundles
 EOS
 _ANTIDOTE_HELP=${_ANTIDOTE_HELP%$'\n'}

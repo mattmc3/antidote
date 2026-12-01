@@ -337,12 +337,13 @@ exists, so the only copy is never the one deleted.
 
 ## Pins and snapshots
 
-A `pin:<sha>` annotation requires a full 40-char SHA; short SHAs are not guaranteed
-unique. Pin state is persisted in the clone's own git config as `antidote.pin`, so it
-travels with the clone and survives regeneration of the static file. `antidote update`
-skips any bundle that has it set. Setting `ANTIDOTE_EPHEMERAL_PIN=true` checks out the
-SHA without writing the config, which is how snapshot restore moves a repo without
-pinning it permanently.
+A `pin:<sha>` annotation takes a full SHA or an abbreviation of at least 7 characters. A
+remote only answers full IDs, so an abbreviation is resolved after fetching the commit
+history without file contents (`--filter=tree:0`). Pin state is persisted in the clone's
+own git config as `antidote.pin`, so it travels with the clone and survives regeneration
+of the static file. `antidote update` skips any bundle that has it set. Setting
+`ANTIDOTE_EPHEMERAL_PIN=true` checks out the SHA without writing the config, which is
+how snapshot restore moves a repo without pinning it permanently.
 
 - Applying a pin: `bundle_sync_pins` (sequential) or `zsh_script_clone` for a fresh
   clone.
