@@ -226,3 +226,15 @@ foo/bar'
   run git -C "$VERDIR" branch --list main
   assert_output ""
 }
+
+@test "update recompiles a tag: bundle that did not move" {
+  ZSTYLES+="
+zstyle ':antidote:bundle:vertest/tagged' zcompile yes"
+  # A lone new bundle clones after the zcompile pass, so bundle it twice.
+  antidote bundle 'vertest/tagged tag:*' >/dev/null
+  antidote bundle 'vertest/tagged tag:*' >/dev/null
+  [ -n "$(ls "$VERDIR"/*.zwc 2>/dev/null)" ]
+  run antidote update
+  assert_success
+  [ -n "$(ls "$VERDIR"/*.zwc 2>/dev/null)" ]
+}

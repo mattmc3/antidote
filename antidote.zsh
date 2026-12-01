@@ -180,6 +180,19 @@ git_check_version() {
   return 1
 }
 
+### Read a clone's antidote.pin and antidote.tag with one git call.
+# Sets reply=(pin tag); either can be empty.
+bundle_git_marks() {
+  local line pin= tag=
+  for line in ${(f)"$(gitq -C "$1" config --get-regexp '^antidote\.(pin|tag)$')"}; do
+    case ${line%% *} in
+      antidote.pin) pin=${line#* } ;;
+      antidote.tag) tag=${line#* } ;;
+    esac
+  done
+  typeset -ga reply=("$pin" "$tag")
+}
+
 ### Turn a tag: value into a tag name in REPLY.
 #
 # A range (`*`, `^...`) resolves to the highest matching tag; anything else is
@@ -222,11 +235,12 @@ tag_range_parse() {
 # matches and 2 when the tags could not be listed.
 #
 tag_resolve() {
-  local url=$1 range=$2 bname=$3 ref tag v i cmp found=0
-  local -a want cand best
-  local refs
+  local url=$1 range=$2 bname=$3 ref tag v key floor best= refs found=0
+  local -a parts
   tag_range_parse "$range" || return 1
-  want=($reply)
+  # Each part zero-padded to 10 digits, so versions compare as strings.
+  local -i locked=$reply[1]
+  floor=${(l:10::0:)reply[2]}${(l:10::0:)reply[3]}${(l:10::0:)reply[4]}
   if ! refs=$(gitq ls-remote --tags --refs "$url"); then
     warn "antidote: error: could not list tags for $bname"
     return 2
@@ -237,25 +251,14 @@ tag_resolve() {
     v=${tag#v}
     [[ "$v" == <->(.<->(.<->|)|) ]] || continue
     found=1
-    cand=(${(s:.:)v})
-    cand=($cand[1] ${cand[2]:-0} ${cand[3]:-0})
-    # Locked parts must match, and the rest must be at least the range's.
-    cmp=0
-    for (( i = 1; i <= 3; i++ )); do
-      if (( i <= want[1] && cand[i] != want[i+1] )); then cmp=-1; break; fi
-      (( cand[i] != want[i+1] )) && { (( cand[i] > want[i+1] )) && cmp=1 || cmp=-1; break; }
-    done
-    (( cmp < 0 )) && continue
-    if [[ -n "$REPLY" ]]; then
-      cmp=0
-      for (( i = 1; i <= 3; i++ )); do
-        (( cand[i] != best[i] )) && { (( cand[i] > best[i] )) && cmp=1 || cmp=-1; break; }
-      done
-      # On a tie, prefer the v-prefixed spelling so the pick is stable.
-      (( cmp < 0 )) && continue
-      (( cmp == 0 )) && [[ "$tag" != v* ]] && continue
-    fi
-    best=($cand)
+    parts=(${(s:.:)v})
+    key=${(l:10::0:)parts[1]}${(l:10::0:)${parts[2]:-0}}${(l:10::0:)${parts[3]:-0}}
+    # The range's locked parts must match, and the version must reach its floor.
+    [[ $key == ${floor[1,locked*10]}* ]] || continue
+    [[ $key < $floor ]] && continue
+    # Highest wins; on a tie the v-prefixed spelling, so the pick is stable.
+    [[ $key > $best || ( $key == $best && $tag == v* ) ]] || continue
+    best=$key
     typeset -g REPLY=$tag
   done
   if (( ! found )); then
@@ -1363,7 +1366,7 @@ bundle_scripter_parallel() {
 # bname, pin, tag_spec, branch, min_age) via dynamic scoping.
 #
 zsh_script_clone() {
-  local giturl unpin_branch cur_pin= cur_tag= line tagname
+  local giturl unpin_branch cur_pin= cur_tag= tagname
   local -a branch_flag
 
   [[ "$btype" == (repo|url|ssh_url) ]] || return 0
@@ -1376,14 +1379,9 @@ zsh_script_clone() {
   giturl=${bundle[__url__]:-}
   [[ -z "$giturl" ]] && { tourl $bundle_str; giturl=$REPLY }
 
-  # One git call reads both settings, since this runs for every bundle.
   if [[ -e "$bundle_path" ]]; then
-    for line in ${(f)"$(gitq -C "$bundle_path" config --get-regexp '^antidote\.(pin|tag)$')"}; do
-      case ${line%% *} in
-        antidote.pin) cur_pin=${line#* } ;;
-        antidote.tag) cur_tag=${line#* } ;;
-      esac
-    done
+    bundle_git_marks "$bundle_path"
+    cur_pin=$reply[1] cur_tag=$reply[2]
   fi
 
   # A tag: clone holds a single tag, so dropping tag: clones fresh on the
@@ -1913,6 +1911,29 @@ antidote_purge() {
   fi
 }
 
+### Write one bundle's update report to its tmpfile, and recompile it.
+#
+# usage: update_report <changed:0|1> <old-label> <new-label>
+# Reads update_one_bundle's locals (bundledir, repo, oldsha, newsha, tmpfile)
+# and o_dry_run. The commit list only applies when oldsha/newsha are set.
+#
+update_report() {
+  {
+    if (( $1 )); then
+      if (( $#o_dry_run )); then
+        say "${fg[yellow]}antidote:${reset_color} update available: $repo ${fg[green]}$2${reset_color} -> ${fg[green]}$3${reset_color}"
+      else
+        say "${fg[green]}antidote:${reset_color} updated: $repo ${fg[green]}$2${reset_color} -> ${fg[green]}$3${reset_color}"
+      fi
+      [[ -n "$oldsha" ]] && git_log_oneline "$bundledir" "$oldsha" "$newsha"
+    fi
+    # update deleted every .zwc up front, so recompile even an unchanged bundle
+    if ! (( $#o_dry_run )) && zstyle -t ":antidote:bundle:$repo" zcompile; then
+      bundle_zcompile $bundledir
+    fi
+  } > "$tmpfile" 2>&1
+}
+
 ### Move a tag: range bundle to the highest tag its range allows.
 #
 # Reads update_one_bundle's locals (bundledir, repo, tag_range, tmpfile,
@@ -1920,7 +1941,7 @@ antidote_purge() {
 # more leaves the clone in place; only a failed tag listing is a failure.
 #
 update_tag_bundle() {
-  local url oldtag newtag rc=0
+  local url oldtag newtag rc=0 changed=0
   url=$(git_url "$bundledir")
   tag_resolve "$url" "$tag_range" "$repo" 2>/dev/null
   case $? in
@@ -1937,22 +1958,12 @@ update_tag_bundle() {
       ;;
   esac
   oldtag=$(gitq -C "$bundledir" describe --tags --exact-match HEAD)
-  if [[ "$newtag" != "$oldtag" ]]; then
-    if ! (( $#o_dry_run )); then
-      git_fetch "$bundledir" --depth 1 origin tag "$newtag" &&
-        git_checkout_detach "$bundledir" "refs/tags/$newtag" || rc=1
-    fi
-    if (( rc == 0 )); then
-      {
-        if (( $#o_dry_run )); then
-          say "${fg[yellow]}antidote:${reset_color} update available: $repo ${fg[green]}${oldtag:-HEAD}${reset_color} -> ${fg[green]}${newtag}${reset_color}"
-        else
-          say "${fg[green]}antidote:${reset_color} updated: $repo ${fg[green]}${oldtag:-HEAD}${reset_color} -> ${fg[green]}${newtag}${reset_color}"
-          zstyle -t ":antidote:bundle:$repo" zcompile && bundle_zcompile $bundledir
-        fi
-      } > "$tmpfile" 2>&1
-    fi
+  [[ "$newtag" != "$oldtag" ]] && changed=1
+  if (( changed )) && ! (( $#o_dry_run )); then
+    git_fetch "$bundledir" --depth 1 origin tag "$newtag" &&
+      git_checkout_detach "$bundledir" "refs/tags/$newtag" || rc=1
   fi
+  (( rc == 0 )) && update_report $changed "${oldtag:-HEAD}" "$newtag"
   print -r -- $rc > "$statusfile"
 }
 
@@ -1966,7 +1977,7 @@ update_tag_bundle() {
 #
 update_one_bundle() {
   local bundledir="$1" repo="$2" slot="$3" tag_range="${4:-}"
-  local tmpfile statusfile oldsha newsha min_age min_age_sha upstream_ref rc=0
+  local tmpfile statusfile oldsha newsha min_age min_age_sha upstream_ref rc=0 changed=0
 
   tmpfile="${tmpdir}/${slot}.output"
   statusfile="${tmpdir}/${slot}.status"
@@ -2043,25 +2054,9 @@ update_one_bundle() {
     fi
   fi
 
-  # Capture all report output to temporary file
   if (( rc == 0 )); then
-    {
-      if [[ $oldsha != $newsha ]]; then
-        if (( $#o_dry_run )); then
-          say "${fg[yellow]}antidote:${reset_color} update available: $repo ${fg[green]}${oldsha[1,7]}${reset_color} -> ${fg[green]}${newsha[1,7]}${reset_color}"
-        else
-          say "${fg[green]}antidote:${reset_color} updated: $repo ${fg[green]}${oldsha[1,7]}${reset_color} -> ${fg[green]}${newsha[1,7]}${reset_color}"
-        fi
-        git_log_oneline "$bundledir" "$oldsha" "$newsha"
-      fi
-
-      # recompile bundles
-      if ! (( $#o_dry_run )); then
-        if zstyle -t ":antidote:bundle:$repo" zcompile; then
-          bundle_zcompile $bundledir
-        fi
-      fi
-    } > "$tmpfile" 2>&1
+    [[ $oldsha != $newsha ]] && changed=1
+    update_report $changed "${oldsha[1,7]}" "${newsha[1,7]}"
   fi
 
   # The .status file is the only failure signal the parent reads; bare
@@ -2122,15 +2117,9 @@ antidote_update() {
     url=$(git_url "$bundledir")
     short_repo_name "$url"; repo=$REPLY
 
-    # One git call reads both settings: pinned bundles and exact tags are
-    # skipped, and a tag: range follows tags instead of a branch.
-    pin_ref= tag_spec=
-    for line in ${(f)"$(gitq -C "$bundledir" config --get-regexp '^antidote\.(pin|tag)$')"}; do
-      case ${line%% *} in
-        antidote.pin) pin_ref=${line#* } ;;
-        antidote.tag) tag_spec=${line#* } ;;
-      esac
-    done
+    # Pinned bundles and exact tags are skipped; a tag: range follows tags.
+    bundle_git_marks "$bundledir"
+    pin_ref=$reply[1] tag_spec=$reply[2]
     if [[ -n "$pin_ref" ]]; then
       say "${fg[blue]}antidote:${reset_color} skipping update for pinned bundle: $repo (at ${fg[green]}${pin_ref[1,7]}...${reset_color})"
       continue
@@ -2238,7 +2227,7 @@ antidote_list() {
     die "antidote: error: unexpected $1, try --help"
   fi
 
-  local bundledir url repo sha pin_ref tag_spec tag_ref extra line jurl jrepo jpath
+  local bundledir url repo sha pin_ref tag_spec tag_ref extra jurl jrepo jpath
   local -a output=()
   local -a bundles=()
 
@@ -2256,13 +2245,8 @@ antidote_list() {
 
     if (( $#o_jsonl || $#o_long )); then
       sha=$(git_sha "$bundledir")
-      pin_ref= tag_spec= tag_ref=
-      for line in ${(f)"$(gitq -C "$bundledir" config --get-regexp '^antidote\.(pin|tag)$')"}; do
-        case ${line%% *} in
-          antidote.pin) pin_ref=${line#* } ;;
-          antidote.tag) tag_spec=${line#* } ;;
-        esac
-      done
+      bundle_git_marks "$bundledir"
+      pin_ref=$reply[1] tag_spec=$reply[2] tag_ref=
       [[ -n "$tag_spec" ]] && tag_ref=$(gitq -C "$bundledir" describe --tags --exact-match HEAD)
     fi
     if (( $#o_jsonl )); then
