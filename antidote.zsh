@@ -160,6 +160,26 @@ git_checkout_pin() {
   fi
 }
 
+### Stop with advice when git is older than antidote supports.
+#
+# 2.29 is the first git with SHA-256 repos; 2.20 added the tree:0 filter that
+# abbreviated pins fetch with. Callers check once, before forking git jobs.
+#
+git_check_version() {
+  (( _antidote_git_ok )) && return 0
+  local v=${${(s: :)"$(command "$_ANTIDOTE_GIT_CMD" --version 2>/dev/null)"}[3]}
+  v=${(M)v##[0-9.]#}
+  v=${v%.}
+  autoload -Uz is-at-least
+  if [[ -n "$v" ]] && is-at-least 2.29 "$v"; then
+    typeset -gi _antidote_git_ok=1
+    return 0
+  fi
+  warn "antidote: error: this antidote needs git 2.29 or newer, found ${v:-an unknown version}"
+  warn "antidote: upgrade git, or stay on antidote 2.3: git -C ${${(%):-%x}:a:h} checkout v2.3.0"
+  return 1
+}
+
 # Print the ref a bundle updates against, or return 1. Falls back past
 # @{upstream} for a detached HEAD (eg an ephemeral pin).
 git_upstream_ref() {
@@ -1538,6 +1558,13 @@ antidote_bundle() {
   # Bail on critical errors (conflicting/inconsistent pins or branches).
   bundle_check_critical || return 1
 
+  # Checked before clone jobs fork, so they inherit the answer.
+  for (( i = 1; i <= _parsed_bundles[__count__]; i++ )); do
+    [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+    git_check_version || return 1
+    break
+  done
+
   # output static file compilation
   # 'filecode' means zsh loaded a fresh zwc of its own version, so skip work.
   zcompile_script=(
@@ -1888,6 +1915,8 @@ antidote_update() {
     # invalidate the dynamic-mode script cache; bundle contents change
     [[ -d "$ANTIDOTE_HOME/.dynamic" ]] && del "$ANTIDOTE_HOME/.dynamic"
   fi
+
+  git_check_version || return 1
 
   # Setup temporary directory
   tmpdir=$(maketmp -d -s update)
@@ -2288,6 +2317,7 @@ snapshot_restore() {
     die "antidote: snapshot: file not found '$snapshot_file'"
   fi
 
+  git_check_version || return 1
   say "Restoring from snapshot: $snapshot_file"
   while IFS= read -r line; do
     [[ "$line" == \#* || -z "$line" ]] && continue

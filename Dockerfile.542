@@ -17,14 +17,14 @@ RUN apt-get update && apt-get install -y \
     parallel \
     && rm -rf /var/lib/apt/lists/*
 
-# Build and install Git 2.17.0 from source (period-appropriate for Zsh 5.4.2, Jan 2018)
-RUN wget -q https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.17.0.tar.xz \
-    && tar -xf git-2.17.0.tar.xz \
-    && cd git-2.17.0 \
+# Build and install Git 2.29.0 from source, the oldest git antidote 2.4 supports
+RUN wget -q https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.29.0.tar.xz \
+    && tar -xf git-2.29.0.tar.xz \
+    && cd git-2.29.0 \
     && make prefix=/usr -j$(nproc) \
     && make prefix=/usr install \
     && cd .. \
-    && rm -rf git-2.17.0 git-2.17.0.tar.xz
+    && rm -rf git-2.29.0 git-2.29.0.tar.xz
 
 # Install bats-core (apt's 1.2.1 too old; tests need BATS_TEST_TMPDIR from 1.4+)
 RUN git clone -q --depth=1 -b v1.13.0 https://github.com/bats-core/bats-core /opt/bats-core \
