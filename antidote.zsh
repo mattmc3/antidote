@@ -163,7 +163,7 @@ git_checkout_pin() {
 ### Stop with advice when git is older than antidote supports.
 #
 # 2.29 is the first git with SHA-256 repos; 2.20 added the tree:0 filter that
-# abbreviated pins fetch with. Callers check once, before forking git jobs.
+# abbreviated pins fetch with. Checked only before a clone or fetch.
 #
 git_check_version() {
   (( _antidote_git_ok )) && return 0
@@ -1214,6 +1214,7 @@ bundle_sync_pins() {
     current_pin=$(git_config_get "$bundle_path" antidote.pin)
     # Prefix match, so an abbreviated pin already in place is left alone.
     if [[ "$current_pin" != "$pin" ]] || [[ "$(git_sha "$bundle_path")" != $pin* ]]; then
+      git_check_version || return 1
       if ! git_checkout_pin "$bundle_path" "$pin" "$bname"; then
         return 1
       fi
@@ -1392,6 +1393,7 @@ zsh_script_clone() {
       del "$bundle_path"
       cur_pin=
     elif [[ -n "$tag_spec" && "$tag_spec" != "$cur_tag" ]]; then
+      git_check_version || return 1
       tag_pick "$giturl" "$tag_spec" "$bname" || return 1
       # Kept apart from REPLY, which every git call below overwrites.
       tagname=$REPLY
@@ -1698,9 +1700,10 @@ antidote_bundle() {
   # Bail on critical errors (conflicting/inconsistent pins or branches).
   bundle_check_critical || return 1
 
-  # Checked before clone jobs fork, so they inherit the answer.
+  # Only a clone needs git here. Checked before clone jobs fork, so they inherit it.
   for (( i = 1; i <= _parsed_bundles[__count__]; i++ )); do
     [[ "${_parsed_bundles[$i,__type__]}" == (repo|url|ssh_url) ]] || continue
+    [[ -e "${_parsed_bundles[$i,__dir__]}" ]] && continue
     git_check_version || return 1
     break
   done

@@ -51,3 +51,19 @@ foo/baz'
   assert_failure
   [ "$(grep -c 'needs git 2.29 or newer' <<<"$output")" -eq 1 ]
 }
+
+@test "bundling an existing clone does not run the version check" {
+  antidote bundle foo/bar >/dev/null 2>&1
+  use_git_reporting "git version 2.17.0"
+  run antidote bundle foo/bar
+  assert_success
+  refute_output --partial "needs git 2.29"
+}
+
+@test "applying a new pin to an existing clone still checks" {
+  antidote bundle pintest/pinme >/dev/null 2>&1
+  use_git_reporting "git version 2.17.0"
+  run antidote bundle "pintest/pinme pin:$PIN_V100"
+  assert_failure
+  assert_output --partial "needs git 2.29 or newer"
+}
