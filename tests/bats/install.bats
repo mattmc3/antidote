@@ -120,3 +120,12 @@ EOS
   assert_line --index 0 "exit: 0"
   assert_line --index 1 "vertest/tagged tag:^1"
 }
+
+@test "install -t is short for --tag" {
+  fixture_session <<'EOS'
+antidote install -t v1.2.0 vertest/tagged &>/dev/null; echo "exit: $?"
+tail -n 1 $ZDOTDIR/.zsh_plugins.txt
+EOS
+  assert_line --index 0 "exit: 0"
+  assert_line --index 1 "vertest/tagged tag:v1.2.0"
+}

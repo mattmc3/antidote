@@ -74,9 +74,9 @@ function _antidote {
             '(-p --path)'{-p,--path}'[A relative subpath within the bundle where the plugin is located]:path:' \
             '(-a --autoload)'{-a,--autoload}'[A relative subpath within the bundle where autoload function files are located]:path:' \
             '(-c --conditional)'{-c,--conditional}'[A conditional function used to check whether to load the bundle]:function:' \
-            '(-b --branch --tag)'{-b,--branch}'[The git branch to use]:branch:' \
-            '(--tag)--pin[Pin the bundle to a specific commit SHA]:sha:' \
-            '(--pin -b --branch)--tag[Check out a tag or the newest release in a range]:tag:' \
+            '(-b --branch -t --tag)'{-b,--branch}'[The git branch to use]:branch:' \
+            '(-t --tag)--pin[Pin the bundle to a specific commit SHA]:sha:' \
+            '(-t --tag --pin -b --branch)'{-t,--tag}'[Check out a tag or the newest release in a range]:tag:' \
             '--pre[A function to be called prior to loading the bundle]:function:' \
             '--post[A function to be called after loading the bundle]:function:' \
             '1:bundle:' \

@@ -1760,7 +1760,7 @@ antidote_bundle() {
 # usage: antidote install [-h|--help] [-k|--kind <kind>] [-p|--path <path>]
 #                         [-c|--conditional <func>] [-b|--branch <branch>]
 #                         [--pre <func>] [--post <func>] [--pin <sha>]
-#                         [--tag <tag>] [-a|--autoload <path>]
+#                         [-t|--tag <tag>] [-a|--autoload <path>]
 #                         <bundle> [<bundlefile>]
 #
 antidote_install() {
@@ -1775,6 +1775,7 @@ antidote_install() {
     '-h' help
     '-k' kind
     '-p' path
+    '-t' tag
   )
   annotations=()
 
