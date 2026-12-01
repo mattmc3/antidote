@@ -525,6 +525,31 @@ EOF
   commit_and_record "$dir" "pintest/pinme-updated" "v1.2.0 supply chain oops"
 }
 
+# A SHA-256 repo, so pins and snapshots get 64-character commit IDs. v1.0.0 is
+# the older of its two commits.
+setup_fixture_sha256_pinme() {
+  local url bare dir
+  url="https://fakegitsite.com/sha256/pinme"
+  fixture_urls+=("$url")
+  bare="$FIXTURE_DIR/bare/$(url_to_dir "$url")"
+  dir="$FIXTURE_DIR/antidote/$(url_to_clone_dir "$url")"
+  git init --quiet --bare --object-format=sha256 "$bare"
+  git init --quiet --object-format=sha256 "$dir"
+  git -C "$dir" remote add origin "$bare"
+  printf '%s\n' 'echo "sourcing pinme.plugin.zsh from sha256/pinme..."' > "$dir/pinme.plugin.zsh"
+  touch -t 202601010000 "$dir/pinme.plugin.zsh"
+  git -C "$dir" add .
+  git -C "$dir" commit --quiet -m "v1.0.0"
+  git -C "$dir" branch -M main
+  git -C "$dir" push --quiet -u origin main
+  git -C "$bare" symbolic-ref HEAD refs/heads/main
+  git -C "$dir" tag v1.0.0
+  printf '%s\n' '# v1.1.0' >> "$dir/pinme.plugin.zsh"
+  commit_and_record "$dir" "sha256/pinme-v1.1.0" "v1.1.0"
+  git -C "$dir" push --quiet origin --tags
+}
+
+
 init_git_environment
 clean
 
@@ -546,6 +571,7 @@ setup_fixture_pintest_pinme
 setup_fixture_sub_child
 setup_fixture_sub_parent
 setup_fixture_devhead_devrepo
+setup_fixture_sha256_pinme
 
 # Generate the fixture_shas.tsv and gitconfig files
 generate_fixture_shas

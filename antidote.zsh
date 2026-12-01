@@ -1480,8 +1480,9 @@ zsh_script() {
     bundle_path=$bundle_str
   fi
   if [[ -n "$pin" ]] && [[ "$btype" == (repo|url|ssh_url) ]]; then
-    if (( $#pin != 40 )) || [[ "$pin" != [0-9a-f](#c40) ]]; then
-      warn "antidote: error: pin requires a full 40-character commit SHA, got '$pin'"
+    # A full SHA-1 (40) or SHA-256 (64) commit ID, from git's two object formats.
+    if [[ "$pin" != ([0-9a-f](#c40)|[0-9a-f](#c64)) ]]; then
+      warn "antidote: error: pin requires a full commit SHA (40 or 64 hex characters), got '$pin'"
       return 1
     fi
   fi

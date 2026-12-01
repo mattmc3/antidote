@@ -145,7 +145,7 @@ The autoload annotation allows you to autoload a zsh functions directory in addi
 .sp
 \f(CRpin\fP
 .RS 4
-The pin annotation allows you to lock a bundle to a specific commit SHA. A full 40\-character SHA is required; a short SHA is an error. A pinned bundle will be cloned at the specified commit and will be skipped during \f(CRantidote update\fP. This is useful for preventing unwanted upstream changes from affecting your environment. Use \f(CRbranch:\fP for tags or branches.
+The pin annotation allows you to lock a bundle to a specific commit SHA. A full SHA is required: 40 characters, or 64 for a repo using SHA\-256. A short SHA is an error. A pinned bundle will be cloned at the specified commit and will be skipped during \f(CRantidote update\fP. This is useful for preventing unwanted upstream changes from affecting your environment. Use \f(CRbranch:\fP for tags or branches.
 .RE
 .sp
 Lines can also start with a directive. A directive occupies the first word of a line, is not a bundle itself, and affects the lines that follow it.

@@ -97,7 +97,7 @@ source "$HOME/.cache/antidote/fakegitsite.com/pintest/pinme/pinme.plugin.zsh"'
 @test "short SHA is rejected" {
   run antidote bundle 'pintest/pinme pin:64642c5'
   assert_failure
-  assert_output --partial "pin requires a full 40-character commit SHA, got '64642c5'"
+  assert_output --partial "pin requires a full commit SHA (40 or 64 hex characters), got '64642c5'"
 }
 
 @test "list --long shows the pin" {
@@ -150,7 +150,7 @@ source "$HOME/.cache/antidote/fakegitsite.com/pintest/pinme/pinme.plugin.zsh"'
 @test "pin with a non-SHA value is rejected without cloning" {
   run antidote __private__ zsh_script __bundle__ pintest/pinme kind clone pin v99.0.0
   assert_failure
-  assert_output --partial "pin requires a full 40-character commit SHA, got 'v99.0.0'"
+  assert_output --partial "pin requires a full commit SHA (40 or 64 hex characters), got 'v99.0.0'"
   [ ! -d "$PINDIR" ]
 }
 
